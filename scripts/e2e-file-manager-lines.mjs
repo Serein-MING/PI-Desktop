@@ -82,7 +82,7 @@ try {
       defaultModelId: "file-lines-fixture",
     });
     await host.call("settings.set", {
-      defaultProviderId: created.provider.id, defaultModelId: "file-lines-fixture", defaultMode: "agent", locale: "en",
+      defaultProviderId: created.provider.id, defaultModelId: "file-lines-fixture", defaultMode: "agent", language: "en",
     });
     await host.call("plugins.installFromPackage", {
       path: resolve(packagePath), enable: true, grantedPermissions: ["ui.view", "fs.read"],
