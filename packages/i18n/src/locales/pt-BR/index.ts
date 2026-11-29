@@ -843,7 +843,6 @@ export const ptBR = {
     title: "Pendências e tarefas em segundo plano",
     tabTodo: "Pendências",
     tabTasks: "Tarefas em segundo plano",
-    newTasks: "{{count}} tarefas novas",
     runningCount: "{{count}} em execução",
     expand: "Expandir {{label}}",
     collapse: "Recolher {{label}}",
@@ -861,6 +860,8 @@ export const ptBR = {
     planning: "Planejando",
     approvalRegion: "Aprovação do plano",
     readyAnnouncement: "Plano pronto. O plano está aberto no Painel de Trabalho.",
+    revisionPrompt: "O que você gostaria de mudar?",
+    sendRevision: "Enviar pedido de alteração",
     chooseApprovalMode: "Escolha o modo de aprovação",
     ask: "Perguntar",
     acceptEdits: "Aceitar edições",
@@ -3310,7 +3311,12 @@ export const ptBR = {
       continue: "Continuar",
       dismiss: "Dispensar"
     }
-  }
+  },
+  rendererCrash: {
+    title: "O PI-Desktop não pôde ser iniciado",
+    body: "A interface continuava falhando na inicialização, então as tentativas automáticas foram interrompidas. A pasta de registros tem os detalhes; se o problema persistir, compartilhe os registros conosco.",
+    openLogs: "Abrir pasta de registros",
+  },
 } satisfies EnglishCatalog;
 
 export default ptBR;

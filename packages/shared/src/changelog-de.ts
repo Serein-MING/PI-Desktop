@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "Dateien aus der Dateiverwaltung in das Eingabefeld ziehen, um sie zu referenzieren.",
+      "Änderungen an einem Plan direkt bei der Freigabe anfordern.",
+      "Die Oberfläche erholt sich zuverlässiger nach Abstürzen. Laufende native Sitzungen lassen sich nach dem Neuladen stoppen.",
+      "Maximierte macOS-Fenster an der Titelleiste verschieben und arabische Antworten korrekt ausrichten.",
+      "Die lokale Datenbank wird auf Schema v35 aktualisiert und behält eine v34-Sicherung für die Rückkehr zur Vorversion.",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [

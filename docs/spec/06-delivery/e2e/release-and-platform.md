@@ -1311,3 +1311,20 @@ Use synthetic Darwin x64/arm64 uname responses through production SSH bootstrap,
   builds and Windows v0.24.0 require one manual upgrade.
 - The controller and release-provider tests cover the publish-to-discovery
   path with fixture installers and a controlled updater.
+
+## E2E-RENDERER-crash-loop-fallback
+
+- **Preconditions:** Built desktop, isolated data directory and Chromium
+  profile, candidate host-core via `PI_DESKTOP_HOST_BIN`. No user instance.
+- **Steps:** Run `node scripts/e2e-renderer-crash-loop.mjs`. Launch 1 makes
+  every main-window load crash before `did-finish-load`. Launch 2 repeats on
+  the same profile. Launch 3 boots normally and stays loaded. `app.relaunch`
+  and `dialog.showMessageBox` are intercepted in Main.
+- **Expected:** Launch 1 persists `<userData>/renderer-crash-loop.json`, logs
+  `relaunch-disable-gpu`, and exits through the ordered shutdown. Launch 2
+  boots without hardware acceleration, never relaunches, shows the terminal
+  dialog once, and quits from it; the marker survives. Launch 3 clears the
+  marker after continuous healthy uptime of one renderer.
+- **Coverage:** `renderer-crash-loop.test.mjs`, `renderer-recovery.test.mjs`.
+- **Qualification:** Forced renderer crashes reproduce the reload loop, not the
+  #2595 Windows trigger, whose cause is unconfirmed.

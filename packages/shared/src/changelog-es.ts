@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const esEntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "Arrastra archivos desde el gestor de archivos al cuadro de texto para añadir referencias.",
+      "Solicita cambios en un plan desde la pantalla de aprobación.",
+      "Mejora la recuperación tras un fallo de la interfaz y permite detener sesiones nativas activas tras recargar.",
+      "Arrastra las ventanas maximizadas de macOS desde la barra de título y lee las respuestas en árabe con la alineación correcta.",
+      "La base de datos local se actualiza al esquema v35 y conserva una copia v34 para volver a la versión anterior.",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [

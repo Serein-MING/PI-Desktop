@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "Dosya Yöneticisinden istem alanına bir dosya sürükleyerek dosya referansı ekleyin.",
+      "Plan değişikliklerini doğrudan onay isteminden talep edin.",
+      "Arayüz çökmelerinden sonra uygulama daha güvenilir toparlanır. Yenilemenin ardından çalışan yerel oturumlar durdurulabilir.",
+      "Büyütülmüş macOS pencerelerini başlık çubuğundan sürükleyin ve Arapça yanıtları doğru hizalamayla okuyun.",
+      "Yerel veritabanı v35 şemasına yükseltilir ve geri dönüş için v34 yedeği korunur.",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [

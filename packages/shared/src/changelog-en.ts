@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const enEntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "Drag files from File Manager into a prompt to add file references.",
+      "Request changes to a plan from the approval prompt.",
+      "Recover more reliably from renderer crashes and stop running native sessions after a reload.",
+      "Drag maximized macOS windows by their title bar and read properly aligned Arabic replies.",
+      "The local database upgrades to schema v35 and keeps a v34 backup for rollback.",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [
