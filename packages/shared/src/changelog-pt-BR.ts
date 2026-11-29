@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const ptBREntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "Arraste arquivos do Gerenciador de arquivos para o campo de mensagem para adicionar referências.",
+      "Peça mudanças no plano na tela de aprovação.",
+      "O aplicativo se recupera melhor de falhas da interface e permite interromper sessões nativas ativas após recarregar.",
+      "Mova janelas maximizadas no macOS pela barra de título e leia respostas em árabe com o alinhamento correto.",
+      "O banco de dados local passa para o esquema v35 e mantém um backup v34 para voltar à versão anterior.",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [

@@ -2,7 +2,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 16 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.24.5";
+export const APP_VERSION = "0.24.6";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -469,6 +469,7 @@ export const IPC = {
     startupAnimationStatus: "pi-desktop/startupAnimation/status",
     startupAnimationOpenFolder: "pi-desktop/startupAnimation/openFolder",
     devtoolsToggle: "pi-desktop/devtools/toggle",
+    composerDropPluginFile: "pi-desktop/composer/dropPluginFile",
     composerPickFiles: "pi-desktop/composer/pickFiles",
     composerPickPhotos: "pi-desktop/composer/pickPhotos",
     composerImportFiles: "pi-desktop/composer/importFiles",

@@ -775,6 +775,8 @@ const planRuntime = createPlanRuntime({
   pendingExecutionFinishes,
   announceTurnEnded,
   emitAgentEvent: (envelope) => emitAgentEvent(envelope),
+  persistInterruptionMessage: (sessionId, turnId, message) =>
+    eventPersistence.persistInterruptionMessage(sessionId, turnId, message),
   acquireSessionOperation,
   resolveAgentRuntimeLaunch,
   isQuitting: () => mainState.quitting,
@@ -1011,6 +1013,7 @@ function registerIpc() {
     /** The shell answers a composer suggestion through the same invoke list. */
     settleComposerSuggestion: (answer: ComposerSuggestionAnswer) =>
       pluginServices.composerSuggestion.settle(answer),
+    dropPluginFile: pluginServices.dropPluginFile,
     getPluginLauncherWindow: () => mainState.pluginLauncherWindow,
     togglePluginLauncher,
     /** Same delivery path as the application menu, so readiness and focus are

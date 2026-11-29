@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhCNEntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "从文件管理器拖动文件到输入框，即可添加文件引用。",
+      "在计划审批时可直接要求修改计划。",
+      "界面进程崩溃后的恢复更可靠，重新加载后仍可停止正在运行的原生会话。",
+      "修复 macOS 最大化窗口的标题栏拖动，并改善阿拉伯语回复对齐。",
+      "本地数据库升级到 v35，并保留可用于回退的 v34 备份。",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [

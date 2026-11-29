@@ -2,6 +2,17 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.24.6",
+    date: "2026-11-29",
+    highlights: [
+      "將檔案從檔案管理員拖曳到輸入框，即可加入檔案參照。",
+      "在計畫核准畫面直接要求修改計畫。",
+      "介面程序當機後的恢復更可靠，重新載入後仍可停止執行中的原生對話。",
+      "修正 macOS 最大化視窗的標題列拖曳，並改善阿拉伯文回覆對齊。",
+      "本機資料庫升級至 v35，並保留可供回退的 v34 備份。",
+    ],
+  },
+  {
     version: "0.24.5",
     date: "2026-11-27",
     highlights: [

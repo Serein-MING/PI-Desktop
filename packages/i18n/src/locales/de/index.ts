@@ -844,7 +844,6 @@ export const de = {
     title: "Aufgaben",
     tabTodo: "To-do",
     tabTasks: "Hintergrundaufgaben",
-    newTasks: "{{count}} neue Aufgaben",
     runningCount: "{{count}} laufen",
     expand: "{{label}} ausklappen",
     collapse: "{{label}} einklappen",
@@ -862,6 +861,8 @@ export const de = {
     "planning": "Planung",
     "approvalRegion": "Plangenehmigung",
     "readyAnnouncement": "Plan bereit. Der Plan ist im Arbeitsfenster geöffnet.",
+    "revisionPrompt": "Was möchtest du ändern?",
+    "sendRevision": "Änderungswunsch senden",
     "chooseApprovalMode": "Genehmigungsmodus auswählen",
     "ask": "Fragen",
     "acceptEdits": "Änderungen akzeptieren",
@@ -3342,7 +3343,12 @@ sklm: {
       "continue": "Weiter",
       "dismiss": "Verwerfen"
     }
-  }
+  },
+  rendererCrash: {
+    title: "PI-Desktop konnte nicht starten",
+    body: "Die Oberfläche stürzte beim Start wiederholt ab, daher wurden die automatischen Versuche gestoppt. Der Protokollordner enthält Details; falls das Problem bestehen bleibt, teile uns die Protokolle bitte mit.",
+    openLogs: "Protokollordner öffnen",
+  },
 } satisfies EnglishCatalog;
 
 export default de;
