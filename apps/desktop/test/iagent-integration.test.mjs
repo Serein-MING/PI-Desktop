@@ -42,8 +42,10 @@ function fixture() {
   const secrets = new Map();
   const changes = [];
   const calls = [];
+  const creations = [];
+  const creationResults = new Map();
+  const keyDetailFailures = new Map();
   let settings = {};
-  let keyRequests = 0;
   const makeIntegration = (options = {}) => createIagentIntegration({
     now: () => now,
     language: () => "zh-CN",
@@ -97,14 +99,20 @@ function fixture() {
       }
       if (url.pathname.startsWith("/api/v1/keys/")) {
         const id = Number(url.pathname.split("/").at(-1));
+        const failure = keyDetailFailures.get(id);
+        if (failure) return new Response(null, { status: failure });
         return existing.has(id) ? ok(existing.get(id)) : new Response(null, { status: 404 });
       }
       if (url.pathname === "/api/v1/keys" && init.method === "POST") {
-        keyRequests++;
         const { group_id, name } = JSON.parse(init.body);
-        assert.equal(new Headers(init.headers).get("idempotency-key"), `iagent-workspace-v1-${signedInUser}-${group_id}-${name === "聊天" ? "chat" : "media"}`);
+        const idempotencyKey = new Headers(init.headers).get("idempotency-key");
+        assert.ok(idempotencyKey?.startsWith(`iagent-workspace-v1-${signedInUser}-${group_id}-${name === "聊天" ? "chat" : "media"}`));
+        creations.push({ group_id, name, idempotencyKey });
+        if (typeof createFailure === "number") return new Response(null, { status: createFailure });
         if (createFailure) throw new TypeError("fixture network break after request");
-        const created = key(90 + keyRequests, group_id, name);
+        if (creationResults.has(idempotencyKey)) return ok(creationResults.get(idempotencyKey));
+        const created = key(90 + creations.length, group_id, name);
+        creationResults.set(idempotencyKey, created);
         existing.set(created.id, created);
         return ok(created);
       }
@@ -120,7 +128,8 @@ function fixture() {
     failCatalog: (failed) => { catalogFailure = failed; }, failGroups: (failed) => { groupFailure = failed; },
     failPage: (failed) => { pageFailure = failed; }, failCreate: (failed) => { createFailure = failed; },
     failRefresh: () => { rejectRefresh = true; },
-    changes, calls, pages, existing, keyRequests: () => keyRequests, settings: () => settings,
+    changes, calls, pages, existing, creations, keyDetailFailures,
+    keyRequests: () => creations.length, settings: () => settings,
   };
 }
 
@@ -337,7 +346,7 @@ test("workspace keys reuse all pages, stay account-scoped, and coalesce first us
   assert.equal(mock.keyRequests(), 1);
 });
 
-test("unconfirmed creation is reconciled across restart and known keys are not replaced", async () => {
+test("unconfirmed first creation is reconciled across restart", async () => {
   const mock = fixture();
   let integration = mock.makeIntegration();
   await integration.login({ email: "desktop@example.test", password: "fake-password" });
@@ -349,11 +358,104 @@ test("unconfirmed creation is reconciled across restart and known keys are not r
   assert.equal(mock.keyRequests(), 1);
   mock.pages.set(2, [[key(24, 2)]]);
   assert.equal((await integration.resolveChat("iagent:41:2", "gpt-6-sol")).value, "fixture-24");
-  mock.pages.delete(2);
-  mock.advance();
-  await assert.rejects(integration.resolveChat("iagent:41:2", "gpt-6-sol"), /workspace key is unavailable/);
   assert.equal(mock.keyRequests(), 1);
   assert.equal(mock.calls.some(([method]) => method === "DELETE"), false);
+});
+
+test("the next chat replaces a deleted workspace key once and reuses it after restart", async () => {
+  const mock = fixture();
+  const integration = mock.makeIntegration();
+  await integration.login({ email: "desktop@example.test", password: "fake-password" });
+  assert.equal((await integration.resolveChat("iagent:41:2", "gpt-6-sol")).value, "fixture-91");
+
+  mock.existing.delete(91);
+  const results = await Promise.all([
+    integration.resolveChat("iagent:41:2", "gpt-6-sol"),
+    integration.resolveChat("iagent:41:2", "gpt-6-sol"),
+  ]);
+  assert.deepEqual(results.map(({ value }) => value), ["fixture-92", "fixture-92"]);
+  assert.deepEqual(mock.creations, [
+    { group_id: 2, name: "聊天", idempotencyKey: "iagent-workspace-v1-41-2-chat" },
+    { group_id: 2, name: "聊天", idempotencyKey: "iagent-workspace-v1-41-2-chat-replace-91" },
+  ]);
+
+  const restarted = mock.makeIntegration();
+  assert.equal((await restarted.resolveChat("iagent:41:2", "gpt-6-sol")).value, "fixture-92");
+  assert.equal(mock.keyRequests(), 2);
+});
+
+test("a deleted binding reuses another usable key in the same group", async () => {
+  const mock = fixture();
+  const integration = mock.makeIntegration();
+  await integration.login({ email: "desktop@example.test", password: "fake-password" });
+  await integration.resolveChat("iagent:41:2", "gpt-6-sol");
+
+  mock.existing.delete(91);
+  const existing = key(24, 2);
+  mock.pages.set(2, [[existing]]);
+  mock.existing.set(existing.id, existing);
+  assert.equal((await integration.resolveChat("iagent:41:2", "gpt-6-sol")).value, existing.key);
+  assert.equal(mock.keyRequests(), 1);
+});
+
+test("an existing, inaccessible, or unverified workspace key does not trigger replacement", async (t) => {
+  const scenarios = [
+    ["renamed", (mock) => { mock.existing.set(91, key(91, 2, "Renamed")); }],
+    ["moved", (mock) => { mock.existing.set(91, key(91, 1)); }],
+    ["disabled", (mock) => { mock.existing.set(91, key(91, 2, "聊天", "inactive")); }],
+    ["quota exhausted", (mock) => { mock.existing.set(91, { ...key(91, 2), quota: 5, quota_used: 5 }); }],
+    ["forbidden", (mock) => { mock.keyDetailFailures.set(91, 403); }],
+    ["the inventory still contains the old ID", (mock) => {
+      mock.existing.delete(91);
+      mock.pages.set(2, [[key(91, 2, "Renamed")]]);
+    }],
+    ["inactive alternative", (mock) => {
+      mock.existing.delete(91);
+      mock.pages.set(2, [[key(24, 2, "聊天", "inactive")]]);
+    }],
+    ["incomplete list", (mock) => {
+      mock.existing.delete(91);
+      mock.pages.set(2, [[key(24, 2, "Different purpose")], [key(25, 2)]]);
+      mock.failPage(true);
+    }, /503/],
+  ];
+  for (const [name, change, error = /workspace key is unavailable/] of scenarios) {
+    await t.test(name, async () => {
+      const mock = fixture();
+      const integration = mock.makeIntegration();
+      await integration.login({ email: "desktop@example.test", password: "fake-password" });
+      await integration.resolveChat("iagent:41:2", "gpt-6-sol");
+      change(mock);
+      await assert.rejects(integration.resolveChat("iagent:41:2", "gpt-6-sol"), error);
+      assert.equal(mock.keyRequests(), 1);
+    });
+  }
+});
+
+test("replacement retries keep the deleted key's scope and reconcile an uncertain response", async () => {
+  const mock = fixture();
+  const integration = mock.makeIntegration();
+  await integration.login({ email: "desktop@example.test", password: "fake-password" });
+  await integration.resolveChat("iagent:41:2", "gpt-6-sol");
+  mock.existing.delete(91);
+
+  mock.failCreate(422);
+  await assert.rejects(integration.resolveChat("iagent:41:2", "gpt-6-sol"), /422/);
+  mock.failCreate(true);
+  await assert.rejects(integration.resolveChat("iagent:41:2", "gpt-6-sol"), /confirm key creation/);
+  const restarted = mock.makeIntegration();
+  mock.failCreate(false);
+  await assert.rejects(restarted.resolveChat("iagent:41:2", "gpt-6-sol"), /confirm key creation/);
+  assert.deepEqual(mock.creations.slice(1).map(({ idempotencyKey }) => idempotencyKey), [
+    "iagent-workspace-v1-41-2-chat-replace-91",
+    "iagent-workspace-v1-41-2-chat-replace-91",
+  ]);
+
+  const recovered = key(24, 2);
+  mock.pages.set(2, [[recovered]]);
+  mock.existing.set(recovered.id, recovered);
+  assert.equal((await restarted.resolveChat("iagent:41:2", "gpt-6-sol")).value, recovered.key);
+  assert.equal(mock.keyRequests(), 3);
 });
 
 test("renews a signed-in account and removes access when the refresh grant expires", async () => {

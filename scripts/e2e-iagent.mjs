@@ -38,6 +38,14 @@ const reasoningGroup = { id: 50, name: "ChatGPT-8倍速（专用分组）", plat
 const chatModel = "gpt-6.2-reasoning-fixture";
 const selectedImageModel = "gpt-image-1-fixture";
 const basePrice = { found: true, input_price: 0.00001, output_price: 0.00005 };
+const originalReasoningKeyId = 85;
+const replacementReasoningKeyId = 86;
+const workspaceKeys = new Map([
+  [81, { id: 81, group_id: chatGroup.id, name: "聊天", status: "active", key: "chat-key-fixture" }],
+  [originalReasoningKeyId, {
+    id: originalReasoningKeyId, group_id: reasoningGroup.id, name: "聊天", status: "active", key: "reasoning-key-fixture",
+  }],
+]);
 let groups = [chatGroup, reasoningGroup, imageGroup, videoGroup];
 let catalog = [
   { id: chatModel, group_id: 10, default_pricing: basePrice },
@@ -87,7 +95,9 @@ const server = createServer(async (req, res) => {
       } });
     }
     if (pathname === "/v1/responses") {
-      assert.equal(req.headers.authorization, "Bearer reasoning-key-fixture");
+      const key = workspaceKeys.get(originalReasoningKeyId) ?? workspaceKeys.get(replacementReasoningKeyId);
+      assert.ok(key, "the model request requires a current workspace key");
+      assert.equal(req.headers.authorization, `Bearer ${key.key}`);
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       reasoningRequests.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
@@ -161,19 +171,35 @@ const server = createServer(async (req, res) => {
     }
     if (pathname === "/api/v1/keys" && req.method === "GET") {
       const group_id = Number(url.searchParams.get("group_id"));
-      const data = group_id === 10
-        ? [{ id: 81, group_id, name: "聊天", status: "active", key: "chat-key-fixture" }]
-        : group_id === 50 ? [{ id: 85, group_id, name: "聊天", status: "active", key: "reasoning-key-fixture" }] : [];
+      const data = [...workspaceKeys.values()].filter((key) => key.group_id === group_id);
       return reply(res, { code: 0, data: { items: data, total: data.length, page_size: 100, pages: 1 } });
+    }
+    if (pathname.startsWith("/api/v1/keys/") && req.method === "GET") {
+      const key = workspaceKeys.get(Number(pathname.split("/").at(-1)));
+      if (key) return reply(res, { code: 0, data: key });
+      res.writeHead(404);
+      return res.end();
     }
     if (pathname === "/api/v1/keys" && req.method === "POST") {
       let body = "";
       for await (const chunk of req) body += chunk;
       const payload = JSON.parse(body);
-      assert.deepEqual(payload, { group_id: 20, name: "创意工坊" });
-      assert.equal(req.headers["idempotency-key"], "iagent-workspace-v1-71-20-media");
+      const replacingChatKey = payload.group_id === reasoningGroup.id;
+      const created = replacingChatKey
+        ? { id: replacementReasoningKeyId, key: "replacement-reasoning-key-fixture" }
+        : { id: 82, key: "image-key-fixture" };
+      if (replacingChatKey) {
+        assert.equal(workspaceKeys.has(originalReasoningKeyId), false);
+        assert.deepEqual(payload, { group_id: reasoningGroup.id, name: "聊天" });
+        assert.equal(req.headers["idempotency-key"], `iagent-workspace-v1-71-50-chat-replace-${originalReasoningKeyId}`);
+      } else {
+        assert.deepEqual(payload, { group_id: imageGroup.id, name: "创意工坊" });
+        assert.equal(req.headers["idempotency-key"], "iagent-workspace-v1-71-20-media");
+      }
       posts.push(payload);
-      return reply(res, { code: 0, data: { ...payload, id: 82, status: "active", key: "image-key-fixture" } });
+      const key = { ...payload, ...created, status: "active" };
+      workspaceKeys.set(key.id, key);
+      return reply(res, { code: 0, data: key });
     }
     throw new Error(`Unhandled fixture path ${req.method} ${pathname}`);
   } catch (error) {
@@ -378,6 +404,7 @@ try {
       && !document.querySelector(".composer-model-thinking-chip")?.disabled`), 25_000, "reasoning reply");
   await waitForReply(1);
   assert.equal(reasoningRequests[0].reasoning?.effort, undefined);
+  assert.deepEqual(posts, []);
   await openMenu();
   if (process.env.PI_IAGENT_E2E_SCREENSHOT) {
     const { data } = await send("Page.captureScreenshot", { format: "png" });
@@ -386,10 +413,14 @@ try {
   await evaluate('Array.from(document.querySelectorAll(".composer-thinking-tick")).find((tick) => tick.textContent === "high").click()');
   await waitFor(() => evaluate('document.querySelector(".composer-thinking-range")?.getAttribute("aria-valuetext") === "high"'), 5_000, "thinking selection");
   await closeMenu();
+  workspaceKeys.delete(originalReasoningKeyId);
   await sendPrompt("Verify the selected thinking level.");
   await waitForReply(2);
+  assert.deepEqual(posts, [{ group_id: reasoningGroup.id, name: "聊天" }]);
+  await sendPrompt("Continue using the replacement workspace key.");
+  await waitForReply(3);
   assert.deepEqual(reasoningRequests.map(({ model, reasoning }) => [model, reasoning?.effort]), [
-    [chatModel, undefined], [chatModel, "high"],
+    [chatModel, undefined], [chatModel, "high"], [chatModel, "high"],
   ]);
   await openMenu();
   await selectGroup(chatGroup.name);
@@ -404,7 +435,10 @@ try {
   assert.equal(chat.imageRequests.length, 2);
   assert.deepEqual(chat.imageRequests.map(({ model }) => model), [selectedImageModel, selectedImageModel]);
   assert.equal(imageTasks.size, 2, "one accepted image task per requested output");
-  assert.equal(posts.length, 1);
+  assert.deepEqual(posts, [
+    { group_id: reasoningGroup.id, name: "聊天" },
+    { group_id: imageGroup.id, name: "创意工坊" },
+  ]);
   assert.ok(wires.includes("/v1/chat/completions"));
   assert.deepEqual(chat.failures, []);
   groups = [newGroup, imageGroup];
@@ -414,7 +448,7 @@ try {
   await invoke("iagentLogout");
   assert.deepEqual((await invoke("providersList")).providers, []);
   assert.deepEqual(faults, []);
-  console.log("PASS: iAgent registration link, image model selection, task receipt and preview, prices, responsive picker, reasoning, key reuse and disconnect");
+  console.log("PASS: iAgent registration link, image model selection, task receipt and preview, prices, responsive picker, reasoning, deleted key replacement and reuse, disconnect");
 } catch (error) {
   console.error("Fixture requests", requests, faults, chat.failures);
   if (ws?.readyState === WebSocket.OPEN) console.error(await screen().catch(() => ""));
