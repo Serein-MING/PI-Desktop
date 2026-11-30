@@ -2,6 +2,11 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const trEntries: ChangelogEntry[] = [
   {
+    version: "0.24.7",
+    date: "2026-11-30",
+    highlights: ["PI-Desktop, silinen iAgent çalışma alanı anahtarını ilgili grubu bir sonraki kullanışınızda otomatik olarak yeniler."],
+  },
+  {
     version: "0.24.6",
     date: "2026-11-29",
     highlights: [

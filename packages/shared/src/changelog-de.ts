@@ -2,6 +2,11 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const deEntries: ChangelogEntry[] = [
   {
+    version: "0.24.7",
+    date: "2026-11-30",
+    highlights: ["PI-Desktop ersetzt einen gelöschten iAgent-Arbeitsbereichsschlüssel automatisch, sobald du die zugehörige Gruppe wieder verwendest."],
+  },
+  {
     version: "0.24.6",
     date: "2026-11-29",
     highlights: [
