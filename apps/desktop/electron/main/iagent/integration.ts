@@ -166,7 +166,6 @@ export function createIagentIntegration(options: {
     if (current !== session) return;
     if (session.expired) {
       snapshot = undefined;
-      keys.clear();
       publish(session);
       return;
     }
@@ -189,7 +188,6 @@ export function createIagentIntegration(options: {
     if (!session || session.expired) return publicStatus(session);
     void refreshMetadata().catch(() => options.onBackgroundError?.("metadata"));
     refreshPricing(session, force);
-    if (force) keys.clear();
     if (pending?.session === session) await pending.promise;
     else if (force || !snapshot || snapshot.session !== session ||
       now() - attemptedAt >= refreshInterval || forDispatch && now() - snapshot.accessAt >= accessAge) {
@@ -232,7 +230,6 @@ export function createIagentIntegration(options: {
       await account.logout();
       snapshot = undefined;
       pricing = undefined;
-      keys.clear();
       publish(undefined);
       return publicStatus(undefined);
     },

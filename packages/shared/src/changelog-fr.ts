@@ -2,6 +2,11 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const frEntries: ChangelogEntry[] = [
   {
+    version: "0.24.7",
+    date: "2026-11-30",
+    highlights: ["PI-Desktop recrée automatiquement une clé d’espace de travail iAgent supprimée à la prochaine utilisation de son groupe."],
+  },
+  {
     version: "0.24.6",
     date: "2026-11-29",
     highlights: [

@@ -2,6 +2,11 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const koEntries: ChangelogEntry[] = [
   {
+    version: "0.24.7",
+    date: "2026-11-30",
+    highlights: ["iAgent 작업 공간 키가 삭제되면 해당 그룹을 다음에 사용할 때 PI-Desktop이 자동으로 새 키를 만듭니다."],
+  },
+  {
     version: "0.24.6",
     date: "2026-11-29",
     highlights: [

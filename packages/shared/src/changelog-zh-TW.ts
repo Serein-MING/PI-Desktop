@@ -2,6 +2,11 @@ import type { ChangelogEntry } from "./changelog.js";
 
 export const zhTWEntries: ChangelogEntry[] = [
   {
+    version: "0.24.7",
+    date: "2026-11-30",
+    highlights: ["已刪除的 iAgent 專用權杖會在下次使用對應群組時自動補建。"],
+  },
+  {
     version: "0.24.6",
     date: "2026-11-29",
     highlights: [

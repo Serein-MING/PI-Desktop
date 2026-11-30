@@ -719,10 +719,16 @@ the default leaves the reasoning override unset until the user selects a
 level. Model matching does not change the served model ID.
 
 Chat and image generation acquire scoped workspace keys at dispatch.
-The first use searches the complete account inventory for the existing
-`聊天` or `创意工坊` key before creating one. Its binding or an unclear
-creation outcome is retained per account, group and purpose. Synchronization
-and sign-out do not mutate the key inventory.
+The Desktop reads the saved key's current status on each dispatch and
+reuses a usable `聊天` or `创意工坊` key for the group. It checks the full
+paginated key inventory for that group before creating a key. If the saved
+key returns HTTP 404, the inventory contains no matching key, and the user
+can still access the group, the Desktop creates one replacement with an
+idempotency key derived from the missing key's ID. An existing unusable key
+or a binding that cannot be confirmed missing blocks creation. An unclear
+creation outcome is kept per account, group and purpose and resolved by
+checking the inventory on the next dispatch. Synchronization and sign-out
+do not mutate the key inventory.
 
 The bundled imagegen skill uses `GenerateImages` in Agent mode. An explicitly
 configured custom image model takes precedence. In Models settings a signed-in

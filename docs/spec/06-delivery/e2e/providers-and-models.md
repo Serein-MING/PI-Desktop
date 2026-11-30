@@ -17,20 +17,24 @@ Render the normal Composer toolbar for an active remote session that denies Stop
 - **Sequence:** Open the guest desktop, click the registration entry in Models
   settings, connect the fixture account and choose a non-default image model,
   compare a model's price across groups, select a supported thinking level,
-  send a chat message and then an image request in Agent mode, replace the
-  available chat groups, refresh the catalog and disconnect.
+  send a chat message, delete its workspace key in the fixture, and send two
+  more messages in the same conversation. Send an image request in Agent mode,
+  replace the available chat groups, refresh the catalog and disconnect.
 - **Expected:** Registration passes the iAgent homepage URL to the system
   browser. The model selector shows complete group labels at normal and
   narrow widths and displays group-adjusted prices on an opaque surface in
   both themes. A newly matched model
   exposes its supported levels, and the gateway receives the selected
-  thinking parameter. Chat reuses workspace keys. Image generation creates
+  thinking parameter. Chat reuses the original workspace key until deletion,
+  creates one replacement on the next send, and reuses the replacement on the
+  following turn. Image generation creates
   one media key, sends the model selected in Settings, shows the accepted
   task in the conversation while the fixture withholds its result, then
   polls the supplied task path and renders the results.
   The groups disappear on sign-out.
 - **Additional coverage:** `iagent-integration.test.mjs` exercises ordering,
-  two-factor login, incomplete key inventory, timeouts and account isolation.
+  two-factor login, incomplete key inventory, concurrent dispatch, protected
+  existing keys, uncertain creation responses, and account isolation.
 
 ## E2E-USAGE-explicit-zero-cache
 
