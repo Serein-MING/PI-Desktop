@@ -375,3 +375,53 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  publish_cnb:
+    name: Publish CNB Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [configuration, build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Prepare release notes and installer checksums
+        env:
+          MACOS_SIGN_RELEASE: ${{ needs.configuration.outputs.macos_signed }}
+        run: node scripts/write-desktop-release-notes.mjs "${GITHUB_REF_NAME#v}"
+
+      - name: Push tag and publish CNB Release
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ai.iagent.dev/PI-Desktop
+        run: |
+          set -euo pipefail
+          if [[ -z "${CNB_TOKEN:-}" ]]; then
+            echo "CNB_TOKEN secret is not set; skipping CNB release."
+            exit 0
+          fi
+          auth=$(printf 'cnb:%s' "$CNB_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" push --force \
+            "https://cnb.cool/${CNB_REPO}.git" \
+            "HEAD:refs/heads/main" \
+            "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          python3 .github/scripts/sync-cnb-release.py \
+            --cnb-repo "${CNB_REPO}" \
+            --tag "${GITHUB_REF_NAME}" \
+            --name "iAgent Desktop ${GITHUB_REF_NAME}" \
+            --body-file desktop-release-notes.md \
+            --commitish "${GITHUB_SHA}" \
+            --files dist/PI-Desktop-Setup-*.exe dist/PI-Desktop-*-arm64.dmg dist/PI-Desktop-*-x64.dmg
