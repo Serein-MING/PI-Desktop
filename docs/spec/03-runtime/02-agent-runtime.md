@@ -444,8 +444,8 @@ retriable `EMPTY_MODEL_RESPONSE`, which gives the transcript its normal retry
 action. No empty assistant message is persisted in either case.
 
 A Host-ledger completion notice (ADR 0239, D446) is the narrow exception:
-its prompt already permits no acknowledgement. Main resolves the queued message
-by ID, verifies its target session, and constructs provenance from the ledger.
+its prompt already permits no acknowledgement. `session.beginTurn` verifies
+the queued dispatch and returns frozen text and provenance from the Host ledger.
 The runtime accepts silence only for `kind: completion` targeting the current
 session with nonempty message and reply-to IDs. A silent notice reply emits its
 normal completed message and terminal lifecycle without a recovery request or
@@ -1121,7 +1121,9 @@ Execution requires an agent-level mode or stage:
   on prompt dispatch and run release; resolved skill and subagent catalogs
   travel separately on launch.
   When a model key is not pre-resolved, the runtime asks Electron main to resolve it
-  on-demand via the `provider.resolveSubagentModel` RPC. The started `Task`
+  on-demand via the `provider.resolveSubagentModel` RPC. If the Task call is
+  cancelled while the request is pending, a late reply cannot populate the
+  parent turn's model grant cache. The started `Task`
   result details record the effective `modelId` and resolved `thinkingLevel`
   used for that run. The level is resolved after inheritance and target-model
   capability clamping; `omit` records that no provider thinking override was
@@ -1471,8 +1473,11 @@ spawned worker inherits the initiating session's project and permission
 ceiling.
 
 Session messages are framed as agent-provided task data and never become new
-human authorization. A completion callback is durable and at-most-once, and
-does not automatically trigger another callback. This path does not restore
+human authorization. Completion callbacks are durable and at-most-once per
+originating delivery. Live prompts and restored history carry their readable
+report text inside the same agent-data frame; receipt IDs stay in provenance.
+Compatible queued callbacks may share one actual turn, never a running human
+turn via steering, and do not trigger another callback. This path does not restore
 the withdrawn `A2A` or `Peer` tools and does not change `Task`, `TaskWait`,
 `TaskList`, or `TaskStop` semantics.
 
@@ -1657,12 +1662,13 @@ runtime projection separately carries Pi's exact published transcript capability
 flags and original binding. An enriched metadata source does not grant native
 support by itself, and account overrides never replace that original binding.
 
-The pinned Pi patch declares mid-conversation system support for
+The pinned Pi catalog declares mid-conversation system support for
 `deepseek-flash` on its published `openai-completions` binding at
-`https://api.deepseek.com`. Skill changes on this binding append system updates
+`https://api.deepseek.com` (upstream since Pi 1.8; earlier releases carried it
+in Desktop's Pi patch). Skill changes on this binding append system updates
 without rewriting the previous request prefix. This does not enable native tool
 additions or changes, and does not apply to unverified gateways, aliases or APIs.
-The declaration comes from the patched Pi catalog, not provider settings or a
+The declaration comes from the pinned Pi catalog, not provider settings or a
 second Desktop model catalog.
 
 When restoring assistant history, map the current local account ID to the Pi
@@ -1814,6 +1820,19 @@ meaningful visual edit, using a workspace-relative path. The agent reuses the
 live-reloading preview while iterating instead of issuing repeated preview
 calls. Generated, test-only, and non-visual HTML files are excluded. When the
 tool is deferred, `ToolSearch` must activate it before the preview call.
+
+The default prompt's file-reference rule, which survives a custom `SYSTEM.md`,
+also tells the agent that the conversation renders Markdown images inline:
+the same absolute-path link prefixed with `!` and without a line suffix
+displays a local image, while a plain link stays a file chip. It states the
+renderer's real limits so the agent saves or copies an image there before
+embedding it. PNG, JPEG, GIF, WebP, SVG, BMP, ICO, and AVIF images display
+from the workspace or session scratch up to 5 MB (`MAX_IMAGE_BYTES`).
+Readable attachments and `https:` image URLs can also display. The agent shows an image when the user asks about or to see one, and
+otherwise only when seeing it helps, next to the text it illustrates. Images
+returned by `GenerateImages` are excluded: the renderer already previews them,
+so its tool description tells the agent not to embed them again.
+
 ### 7.2 Plan prompt requirements
 
 The Plan prompt tells the same Agent to understand the request, inspect the
@@ -2086,6 +2105,10 @@ Pi Models collection. Effective binding projection is shared by launch, delegate
 and compaction. Dispatch thinking normalization uses the resolved physical Pi
 model; native null/unsupported mappings remain unavailable without mutating
 saved preferences. Agent bookkeeping and omitted request reasoning are distinct.
+
+For a repeated operation ID with equal total tokens, a partial snapshot
+preserves observed cache and reasoning counts when it omits those fields.
+Known pricing can still be filled in without charging the operation twice.
 
 Every physical stream attempt has an operation identity before dispatch. Usage
 survives stream/result projection and events through Host/remote/renderer paths;

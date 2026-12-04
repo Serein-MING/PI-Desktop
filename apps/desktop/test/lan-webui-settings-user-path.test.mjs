@@ -68,6 +68,9 @@ window.piDesktop = {
         issueCount++;
         view.code = { value: ["000012", "034209", "512309"][issueCount - 1], expiresAt: Date.now() + (issueCount === 1 ? -1000 : 300_000) };
         break;
+      case "setToolApprovals":
+        view.devices = view.devices.map((device) => device.id === action.id ? { ...device, toolApprovals: action.enabled } : device);
+        break;
       case "revoke":
         view.devices = view.devices.filter((item) => item.id !== action.id);
         break;
@@ -172,11 +175,17 @@ window.lanSettingsProbe = async () => {
   check(nextPath && nextPath !== firstPath, "the QR changes with the new code");
   q(".lan-dialog-close", dialog()).focus();
   check(!press("Tab", true) && document.activeElement === button(lanEn.newCode, dialog()), "Shift+Tab stays in the pairing dialog");
-  view.devices.push({ id: "device", label: "iPhone", lastActiveAt: Date.now() });
+  view.devices.push({ id: "device", label: "iPhone", lastActiveAt: Date.now(), toolApprovals: true });
   view.code = null;
   emit();
   await wait(() => !dialog() && q(".lan-device-name")?.textContent === "iPhone" && document.activeElement === button(lanEn.addDevice), "paired device appears directly and focus returns");
-  check(q(".lan-device").querySelectorAll("button").length === 1, "a paired device can be removed, not configured");
+  const approvals = () => q('.lan-device [role="switch"][aria-label="Tool approvals for iPhone"]');
+  check(approvals().getAttribute("aria-checked") === "true", "approvals are available immediately after pairing");
+  click(approvals());
+  await wait(() => approvals().getAttribute("aria-checked") === "false", "disable approvals for this device");
+  click(approvals());
+  await wait(() => approvals().getAttribute("aria-checked") === "true", "restore approvals for this device");
+  check(writes.filter((action) => action.kind === "setToolApprovals").map((action) => action.id + ":" + action.enabled).join(",") === "device:false,device:true", "approval changes address only that device");
   click(button(lanEn.remove));
   await wait(() => q(".lan-devices-empty")?.textContent === lanEn.noDevices, "device removed");
 
@@ -256,6 +265,8 @@ test("Desktop development Settings shows a code, registers the paired device dir
       { kind: "start", address: "192.168.1.20", port: 38180 },
       { kind: "start", address: "192.168.1.20", port: 38180 },
       { kind: "issueCode" }, { kind: "issueCode" }, { kind: "issueCode" },
+      { kind: "setToolApprovals", id: "device", enabled: false },
+      { kind: "setToolApprovals", id: "device", enabled: true },
       { kind: "revoke", id: "device" },
       { kind: "start", address: "192.168.1.20", port: 38180 }, { kind: "stop" },
     ],

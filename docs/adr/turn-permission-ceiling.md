@@ -4,6 +4,10 @@
 - Date: 2026-11-28
 - Related: [Remote-control security §4.3](../spec/05-security/02-remote-control-security.md#43-remote-permission-ceiling), [LAN WebUI MVP](../spec/01-product/03-lan-webui-mvp.md), [LAN WebUI pairing](lan-webui-code-pairing.md)
 
+> [Desktop permission parity](lan-webui-permission-parity.md) updates which
+> ceiling the authenticated LAN edge selects. The durable enforcement path
+> described in this record still applies.
+
 ## Context
 
 The Agent Host computed the remote `ask` ceiling for a paired LAN browser and
@@ -37,7 +41,7 @@ The ceiling is a property of the durable turn, owned by host-core.
 
 ## Consequences
 
-Remote turns ask Desktop for approval wherever an `ask` session would, without
+Remote turns require approval wherever an `ask` session would, without
 changing the session setting or other turns. Queue entries persisted before
 v35 use their admitted mode as their ceiling, so a restored remote entry cannot
 start broader than it was admitted; a restored Desktop entry may prompt where
