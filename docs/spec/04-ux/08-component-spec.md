@@ -745,7 +745,6 @@ visually distinct from list content.
   non-Settings route
 - Click the local profile trigger: open or close the identity menu containing
   Settings, Logs, and Theme
-- Click the footer bell: open or close the durable notification inbox
 
 ### 3.6 Accessibility
 
@@ -837,6 +836,7 @@ controls.
 | Project reorder | press-and-move on the title (8px), or ArrowUp/ArrowDown on that title, writes contiguous normalized-path order to sidebar preferences; accent insertion line; no visible grip |
 | Project archive | omitted from default view; restorable from archived view |
 | Project delete | the row-menu danger action always opens a confirmation dialog naming the project and session count; X, Cancel, Escape, and backdrop dismiss without changes; explicit confirmation stops listed running sessions before removing the durable project row, owned sessions/transcripts, and project memory; the folder is never deleted; deleting a root of a stored multi-folder project group is refused until the root is detached through Edit project. Chats on a detached root remain available as a standalone project. A path the host no longer knows is still removed from the list. |
+| Session delete in progress | After confirmation, each sidebar instance of the session displays a localized deleting label and disables its actions menu until the request settles. The same session cannot be submitted twice from the sidebar. |
 | Project memory | row-menu editor reads and saves a compact list of titled or untitled memory cards for the exact project path; cards can be added, edited, and removed, the context is available in later chats, and it is never a higher-priority instruction |
 | Session list | exact-path matches only; no basename grouping; the latest ten unpinned sessions appear initially without time-group headings, and Load more reveals the remaining history; when Session time is enabled, each project row shows the title and a localized last-reply age through seven calendar days or a month/day date afterward; hovering or focusing the row replaces that date with session actions in the same slot; collapsing the project clears the expanded-list state so the next expansion returns to the initial ten |
 | Active group | exactly one group reflects the selected host workspace |
@@ -855,7 +855,6 @@ account, subscription, or collaboration backend.
 | User glyph | `30px` circular local-user glyph; decorative when the text label names the control |
 | Identity copy | Primary `Custom`; secondary `Local profile` or localized `本地配置`; two lines truncate independently |
 | Chevron | Trailing disclosure indicator; reflects the menu's open state without motion when reduced motion is requested |
-| Notification shortcut | Separate `32px` square Bell target with unread badge; opens the durable inbox above and to the right of the footer |
 | Profile menu | `280px` wide, bottom anchored `8px` above the footer; opaque elevated surface |
 | Identity header | Repeats the glyph and two-line local identity; non-interactive |
 | Menu actions | Divider, then Settings, Logs, and Theme in that order; Theme retains its current-value metadata |
@@ -885,6 +884,55 @@ reading surface of the workstation.
 | bottom-reserved on empty home, D204) |
 +--------------------------------------+
 ```
+
+#### Session context
+
+The New / Search group in the conversation header has one **Session context**
+entry for the visible eligible local message pane. There is no open-on-entry
+setting. Load a bounded snapshot while closed, but hide the entry when there
+are no displayable groups; a branch alone is not content. Historical content
+and native subagents make the entry available without opening it. A new file
+snapshot or an explicitly refreshed plugin group with a new row can open once
+per visit, without moving focus. If the window is unfocused, an editor is
+focused, or a modal is open, indicate new content on the entry instead. Never
+replay a suppressed reveal. A manual collapse blocks more automatic reveals
+for that visit. Clearing all groups folds the surface. Keep manual retry on
+read failures. Unchanged reopens reuse the latest snapshot; never dispatch a
+superseded plugin grant or reuse another owner's data. The overlay sits
+12px below the navigation, 340–410px wide subject to the available space.
+It does not move the transcript, composer or resize handles. Only the toolbar
+toggle or card Collapse chevron dismisses it. Outside clicks, Escape, focus
+changes, and opening a detail or work panel view do not. Closing a detail dialog
+returns to its originating control. Switching sessions or leaving chat discards
+the old owner's context.
+
+The header labels the session checkout's branch without a click action. The
+host does not list commits; a compatible File Manager may contribute a history
+preview. Its **All** opens Source Control → History, and a row opens the
+corresponding commit in that view. The session changes group still opens native
+Review directly, and each file opens its recorded snapshots.
+
+Subagents are a live list of deduplicated delegations in the loaded transcript,
+not lifecycle polls, the agent catalog or sibling sessions. The list grows to
+five and a half rows, then scrolls in place, without an All action. A running
+avatar has a rotating ring (static with reduced motion); terminal avatars
+distinguish outcomes. Each row shows the model, elapsed time, cumulative tokens
+and average output tokens per elapsed second when recorded. Resumed work
+contributes to the same row; missing measurements are not estimated. Each row
+opens that delegate's transcript in the Work panel.
+
+Session Orchestrator's collaboration group shows all returned sessions in place,
+running first and in provider order within each status tier. It shows a count
+instead of All. The list grows to five and a half rows before scrolling, with
+session-branch icons, titles, relationship labels and status badges in place of
+delegate avatars and runtime metrics. Selecting a row opens the linked session.
+
+Nonempty groups are independently collapsible. Other groups preview three rows
+by default (or the plugin's declared count). More / All is independent of
+disclosure and stays available when collapsed. For plugin groups, **All** runs
+the declared `onAction` directly; without an action, overflow opens a bounded
+host list showing source, count, rows and available details and statuses. A
+failed source does not remove its peers.
 
 ### 4.3 Layout
 
@@ -986,9 +1034,9 @@ Within the process, the `Transcript display` mode decides the grouping.
 `fully-folded` (the default; absent or unknown values use it) forms ordinary
 activity groups from contiguous tool/search/thinking segments between ordinary
 assistant progress paragraphs, and keeps `Bash`/run aliases inside the group
-around them. With **In transcript**, a `Task` delegation keeps its own topology
-and is not duplicated inside an ordinary group. With **Composer bar**, it is an
-ordinary expandable tool row instead. `command-first` keeps those groups but lifts every
+around them. With **Topology**, a `Task` delegation keeps its own topology and
+is not duplicated inside an ordinary group. With **Single rows**, each `Task`
+becomes a compact card in the process. `command-first` keeps those groups but lifts every
 `Bash`/run alias into a standalone row beside them: adjacent calls stay separate,
 a row's detail stays closed until the user opens it, and a normal assistant
 progress message or a command ends the current group. `flat` renders no nested
@@ -1318,6 +1366,8 @@ entirely inside the plugin's isolated page:
 - BrowserPreview creates and loads its host-owned page before requesting its
   side-panel resource tab; it never rewrites the prior tab. Background navigation
   runs immediately in the calling session's connected page. A blank tab stays empty.
+- When the Browser toolbar becomes visible, it receives the selected tab's
+  current state, including a preview that finished loading before attachment.
 - The browser stays in the side panel. Collapsing it, switching conversations,
   navigating to Settings, unmounting chrome or reloading the shell does not stop
   a retained page or its AI operations. Main detaches presentation on shell reload
@@ -1708,8 +1758,11 @@ near-zero duration. A folded group keeps its rows mounted, `aria-hidden`, and
   temporary scope and from retained, non-archived projects, newest
   `updatedAt` first. A project conversation therefore appears both in Recent
   and in its project group, so it stays visible while that project is folded;
-  a temporary conversation appears only in Recent. Recent opens with seven
-  rows; a trailing Load more button appends ten more per click. With Projects
+  a temporary conversation appears only in Recent. Recent opens with ten roots;
+  Load more appends ten roots per click. In Recent and each project, group
+  eligible reciprocal creator/worker links before pagination: all children of
+  a visible creator share its single slot, folded or expanded. Pinned, archived,
+  orphaned, unverified and out-of-scope rows keep their independent behavior. With Projects
   shown, Recent sessions can grow to 291px, and both Recent and Pinned sessions
   shrink into independently scrolling lists when the sidebar runs out of room.
   The Projects list uses the remaining height and reserves room for a project
@@ -2035,8 +2088,10 @@ Single message render — either user (plaintext) or assistant (markdown streami
    an external `.html`/`.htm` page as source, and a `.html`/`.htm` page of the
    primary folder in the side browser. A primary-folder file is addressed to the
    view as a project-relative path and a sibling-folder file as an absolute one,
-   which is also how scratch and attachment files are addressed. A resolved
-   image chip resolves and opens the same way. A chip whose reference
+   which is also how scratch and attachment files are addressed. An image
+   attachment chip whose preview did not load resolves and opens the same
+   way; a loaded one opens the transcript image viewer, whose Preview in the
+   side panel action opens it as above. A chip whose reference
    matches nothing opens nothing and reports itself. The OS default application
    is no longer what this click does.
   HTTP(S) URLs remain inline text links. Bare URLs preserve balanced parentheses
@@ -2070,6 +2125,36 @@ Single message render — either user (plaintext) or assistant (markdown streami
   page of the primary folder in the side browser, and nothing plus a report when
   the reference matches no file. Local markdown images render
   inline via the same contained data-URL channel, with a chip fallback.
+  Right-clicking a loaded inline image offers Copy image (PNG bytes on the
+  system clipboard, reported by toast) and Download image (saved under the
+  referenced file's name) before the file actions.
+- Transcript image viewer: clicking a loaded local Markdown image, a remote
+  `http(s)` Markdown image, or a loaded image attachment of a user message
+  opens the same modal zoom viewer the image-generation card uses
+  (`ImageViewer`, see `docs/spec/03-runtime/21-image-generation.md`). The
+  viewer is a lightbox: the image floats, fitted without upscaling, over the
+  dimmed and blurred conversation; its actions and close button float at the
+  top right, previous/next at the side edges, and the caption (name and
+  position) with the zoom controls at the bottom. A click anywhere outside
+  the image and the controls closes the viewer; a click on the image does
+  not. The image is a `role="button"` with its alt text (else its file name)
+  as the accessible name; Enter or Space opens the viewer, Escape closes it,
+  and focus returns to the image or attachment chip that opened it.
+  Previous/next and the arrow keys cover the images of the same message in
+  document order. A click on an image wrapped in a Markdown link opens the
+  viewer without following that link. The gallery includes the inline images
+  of one assistant message or the image attachments of one user message.
+  A local image keeps every
+  viewer action — Preview in the side panel (the previous click target),
+  Show in folder, Copy image, Download, and Cmd/Ctrl+C. A remote image is
+  displayed only: its toolbar offers Open in browser, which follows the
+  configured link target exactly as the old click did, and no copy,
+  download, or reveal, because the renderer CSP cannot fetch remote bytes
+  and the main process does not fetch them either. A remote image is
+  clickable only while the session may use local tools, as before. An
+  image that did not load keeps its file chip, which still opens the file.
+  Markdown outside a transcript message (file previews, plan history,
+  delegate answers) keeps the direct open behavior.
   Unprefixed relative paths
   resolve from the workspace root; `./` and `../` resolve from the workspace
   root in chat, and from the viewed file's directory when previewing a
@@ -2269,8 +2354,17 @@ message its checkpoint covers.
   summary was generated (the no-summary family).
 - `--ds-text-muted` at `--text-2xs` with tabular numerals; the detail segment
   steps up to `--ds-text-secondary`. Margins match the transcript's row rhythm.
-- `role="separator"`. No actions, no hover state, no selection, no disclosure.
-  Nothing about a checkpoint is editable, so the row is informational only.
+- A successful checkpoint with nonblank summary text adds a **View summary**
+  button to the same line. A fallback, an unsummarized checkpoint, or a live
+  mark whose text has not arrived stays a noninteractive separator. No native
+  tooltip duplicates the summary.
+- The interactive row is a labelled group. Its button exposes `aria-expanded`
+  and `aria-controls`; the labelled panel is hidden until opened. The expanded
+  header shows only available token cost, checkpoint time and provider/model.
+- Render the read-only summary with the assistant Markdown styles, without
+  running diagrams or embedded content. The borderless `--ds-tile` panel has
+  `--radius-sm`, no transition, and its own scroll area capped at
+  `min(50vh, 420px)`. There is no edit, regenerate or dedicated copy action.
 
 ### 8.5 Accessibility
 
@@ -2730,12 +2824,13 @@ twice.
 
 ### 9.9 Delegation cards and fan-out topology (D201, D265, D268, D271, D302, D319, D323, ADR 0062)
 
-With **Composer bar**, `Task` calls remain ordinary expandable tool rows in the
-transcript throughout their lifecycle. The bar disappears when work settles;
-no inline topology card replaces it. Switching styles changes neither tool
-history nor the delegate's Work panel record.
+With **Single rows**, one compact card per `Task` shows the avatar, status,
+resolved model and description. The card opens the delegate's Work panel record
+instead of expanding tool output inline. It remains after settlement; Stop is
+available only while stoppable. Neither style attaches a bar to the composer.
+Switching styles does not change tool history or the Work panel record.
 
-With the default **In transcript** style, a `Task` call is a delegation node, not a compact tool
+With the default **Topology** style, a `Task` call is a delegation node, not a compact tool
 row — one delegation reads the same as a fan-out (D265). The node names the
 delegate it ran, taken from the rows it produced or, before any arrived, from
 the call's own `agent` argument, and carries the call's short `description`. The
@@ -4390,12 +4485,13 @@ default nor provider configuration. OAuth accounts remain in their separate sect
    default-thinking select on the thinking label row, and one wrapping row
    for attachment and delegation checkboxes. The seven thinking controls use
    the canonical values as-is and are not localized. Each numeric limit is
-   topped by a preset ladder of five compact chips (context window
-   128k/256k/312k/500k/1M, max output 4k/8k/16k/32k/128k) in the thinking
-   chips' segmented-track language: clicking a chip writes its token count
-   into the input, the input stays hand-editable, and the chip matching the
-   current value is highlighted; the labels use the canonical values as-is
-   and are not localized. The thinking label,
+   followed by five compact preset chips based on representative models.dev
+   limits (context: `200k` / `400k` / `1M` / `1Mi` / `1.05M`; output: `8Ki` /
+   `64k` / `64Ki` / `128k` / `384Ki`). The compact labels distinguish decimal
+   (`k`, `M`) and binary (`Ki`, `Mi`) counts; the tooltip shows the exact count.
+   Clicking a chip writes its count into that input and pins only that limit.
+   The input stays hand-editable, only an exact match highlights a chip, and
+   the presets do not change catalog or generic defaults. The thinking label,
    optional catalog hint, and default selector sit above one compact,
    keyboard-operable
    grouped control that spans the pane; its seven options share the width
@@ -4499,6 +4595,10 @@ default nor provider configuration. OAuth accounts remain in their separate sect
 
 ## 20. NotificationInbox (D117)
 
+Issue #2431 retired the sidebar bell. The popover design below describes the
+former UI. Durable task outcomes feed session indicators and native task
+notifications. The Dock and taskbar show the standard application icon.
+
 ### 20.1 Purpose
 
 Expose the bounded, host-owned history of task completion and failure events
@@ -4562,9 +4662,8 @@ Sidebar footer                                        Popover (360px max)
   other sessions.
 - Mark all read is idempotent and preserves rows; it dismisses every outstanding
   task-native banner. Clear deletes every inbox row, dismisses all task-native
-  banners, and leaves sessions, transcripts, and turns intact. These actions
-  remain available for successful completions hidden from the failure-only
-  bell list, so the taskbar unread badge can be cleared from the popover.
+  banners, and leaves sessions, transcripts, and turns intact. Both actions
+  include successful completions hidden from the former failure-only bell list.
 - `notification.changed` updates the visible list and badge only for a new
   durable id. A duplicate id, or a delayed event for an acknowledged/cleared
   row, is ignored. Opening the
@@ -4792,9 +4891,8 @@ Conversation overflow                    Composer draft (unsent)
 15. Imported project paths materialize exactly once in the durable Projects index; path-less imports remain Temporary sessions and no filesystem directory is created
 15a. Model-configuration import scans the same local stores independently, never sends secrets to the renderer, skips only equivalent providers (normalized endpoint, API style, and credential), preserves different credentials at one endpoint, and does not copy OAuth/subscription logins per §18.5
 16. ProviderStudio shows compact defaults, vendor-account rows with edit/test/delete actions, add/edit dialogs, and AI service cards; secrets never render raw; every action remains keyboard reachable
-17. NotificationInbox exposes All/Unread views, exact unread badge semantics,
-    row activation, mark-all-read and clear actions; it is keyboard-operable
-    and never treats a visible-current or aborted turn as a notification
+17. Unread task outcomes appear on their session rows. A visible-current or
+    aborted turn creates no durable notification.
 18. The work panel opens and collapses as an in-flow right column without
     changing native window bounds; its inner divider resizes the panel target
     between 244px and the live budget, and cancelled divider gestures restore the prior

@@ -1,8 +1,8 @@
 export const PROTOCOL_VERSION = 11 as const;
-export const SCHEMA_VERSION = 16 as const;
+export const SCHEMA_VERSION = 36 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.24.7";
+export const APP_VERSION = "0.25.0-beta.2";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -164,7 +164,10 @@ export const IPC = {
     sessionSearch: "pi-desktop/session/search",
     sessionSearchContext: "pi-desktop/session/searchContext",
     sessionGet: "pi-desktop/session/get",
+    sessionGitContext: "pi-desktop/session/gitContext",
+    sessionContextFiles: "pi-desktop/session/contextFiles",
     sessionCollaboration: "pi-desktop/session/collaboration",
+    sessionCollaborationList: "pi-desktop/session/collaboration/list",
     sessionUsageCost: "pi-desktop/session/usageCost",
     /** Validate and select a durable session from a reviewed host operation. */
     sessionOpen: "pi-desktop/session/open",
@@ -397,6 +400,8 @@ export const IPC = {
     pluginScenicThemesSetBlur: "pi-desktop/plugin/scenicThemes/setBlur",
     pluginServices: "pi-desktop/plugin/services",
     pluginViews: "pi-desktop/plugin/views",
+    pluginContextCardsRead: "pi-desktop/plugin/contextCards/read",
+    pluginContextCardAction: "pi-desktop/plugin/contextCards/action",
     pluginViewOpen: "pi-desktop/plugin/view/open",
     pluginViewClose: "pi-desktop/plugin/view/close",
     pluginViewSetBounds: "pi-desktop/plugin/view/setBounds",
@@ -519,6 +524,7 @@ export const IPC = {
     /** LAN WebUI listener, pairing or device list changed; refetch the admin view. */
     lanWebUiChanged: "pi-desktop/lan-webui/changed",
     pluginChanged: "pi-desktop/event/pluginChanged",
+    pluginContextCardsChanged: "pi-desktop/plugin/contextCards/event/changed",
     /** Progress of an install or update, while it is still running. */
     pluginInstallProgress: "pi-desktop/plugin/event/installProgress",
     /** Host-originated app settings mutation (e.g. plugin `app.setTheme`). */

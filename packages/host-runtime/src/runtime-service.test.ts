@@ -17,6 +17,7 @@ class FakeHost implements RuntimeHostLink {
   failAppend = false;
   /** Answer `session.beginTurn` like a Host that predates the turn ceiling. */
   ignoreCeiling = false;
+  delivery?: { content: string; origin: NonNullable<UiMessage["sessionMessage"]> };
   session: Record<string, unknown> = { id: "s1", mode: "agent", permissionMode: "ask", providerId: "p1", modelId: "m1" };
 
   async call<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -31,6 +32,7 @@ class FakeHost implements RuntimeHostLink {
         this.turnCounter += 1;
         return {
           turnId: `turn-${this.turnCounter}`,
+          ...(params.sessionMessageId && this.delivery ? { sessionMessage: this.delivery } : {}),
           ...(params.permissionCeiling && !this.ignoreCeiling ? { permissionCeiling: params.permissionCeiling } : {}),
         } as T;
       case "session.appendMessage": {
@@ -177,7 +179,10 @@ describe("RuntimeService manual compaction against a lost reply (#795)", () => {
       host.session = { ...host.session, compaction: record("c-new") };
     };
     await expect(service.compact("s1")).resolves.toEqual({ accepted: true });
-    expect(host.calls.filter((call) => call.method === "session.get")).toHaveLength(2);
+    expect(host.calls.filter((call) => call.method === "session.get").map((call) => call.params)).toEqual([
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+    ]);
     expect(logs).toContainEqual({
       level: "warn",
       message: "manual compaction outlived its transport deadline; the checkpoint landed",
@@ -189,7 +194,10 @@ describe("RuntimeService manual compaction against a lost reply (#795)", () => {
     host.session = { ...host.session, compaction: record("c-old") };
     sidecar.compactError = timeout();
     await expect(service.compact("s1")).rejects.toThrow("sidecar RPC timeout: agent.compact");
-    expect(host.calls.filter((call) => call.method === "session.get")).toHaveLength(2);
+    expect(host.calls.filter((call) => call.method === "session.get").map((call) => call.params)).toEqual([
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+    ]);
   });
 
   it("does not reconcile a sidecar verdict with a checkpoint from another attempt", async () => {
@@ -402,6 +410,31 @@ describe("RuntimeService prompt lifecycle", () => {
     expect(host.messages.get("s1")?.[0]?.id).toBe(userRow.id);
   });
 
+  it("persists and sends the frozen Host delivery, even if the queued preview is stale", async () => {
+    const { host, service, sidecar } = build();
+    const sources = ["Layout", "Keyboard"].map((sourceTitle, i) => ({
+      sourceTitle, sourceSessionId: `worker-${i}`, messageId: `receipt-${i}`, replyToMessageId: `task-${i}`,
+    }));
+    const origin = { ...sources[0]!, targetSessionId: "s1", kind: "completion" as const, completionSources: sources };
+    host.delivery = { content: "Layout · completed\nChecked.\n\nKeyboard · failed\nFocus missing.", origin };
+    await service.prompt({ sessionId: "s1", sessionMessageId: "dispatch", content: "stale preview", effectivePermissionMode: "ask", principal: owner });
+    expect(host.calls.find(c => c.method === "session.beginTurn")?.params.sessionMessageId).toBe("dispatch");
+    expect(host.messages.get("s1")).toEqual([expect.objectContaining({ content: host.delivery.content, sessionMessage: origin })]);
+    expect(sidecar.calls.find(c => c.method === "agent.prompt")?.params).toMatchObject({ content: host.delivery.content, sessionMessage: origin });
+    await service.dispose();
+  });
+
+  it("closes a turn missing its claimed input without persisting or running the preview", async () => {
+    const { host, service, sidecar } = build();
+    await expect(service.prompt({ sessionId: "s1", sessionMessageId: "dispatch", content: "not authoritative", effectivePermissionMode: "ask", principal: owner }))
+      .rejects.toMatchObject({ errorCode: "CONFLICT" });
+    expect(host.calls.find(c => c.method === "session.endTurn")?.params).toMatchObject({ turnId: "turn-1", status: "error" });
+    expect(host.messages.has("s1")).toBe(false);
+    expect(sidecar.calls.some(c => c.method === "agent.prompt")).toBe(false);
+    expect(service.isBusy("s1")).toBe(false);
+    await service.dispose();
+  });
+
   it("keeps a client-chosen UUID as the durable user row id", async () => {
     const { host, service } = build();
     const id = "6f1c1e2a-3b4d-4c5e-8f6a-7b8c9d0e1f2a";
@@ -531,11 +564,15 @@ describe("RuntimeService prompt lifecycle", () => {
   });
 
   it("steers only the live turn and refuses once it ended", async () => {
-    const { sidecar, service } = build();
+    const { host, sidecar, service } = build();
     await service.prompt({ sessionId: "s1", content: "hello", effectivePermissionMode: "ask", principal: owner });
     expect(await service.steer({ sessionId: "s1", turnId: "turn-1", content: "also", principal: owner })).toEqual({ accepted: true });
     expect(sidecar.calls.at(-1)?.params).toMatchObject({ expectedTurnId: "turn-1", content: "also" });
     expect(await service.steer({ sessionId: "s1", turnId: "turn-9", content: "no", principal: owner })).toEqual({ accepted: false });
+    expect(host.calls.filter((call) => call.method === "session.get").map((call) => call.params)).toEqual([
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+      { id: "s1", messageLimit: 1, contentLimit: 1 },
+    ]);
   });
 
   it("refuses native Pi sessions and attachments the headless runtime cannot serve", async () => {

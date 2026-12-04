@@ -63,12 +63,15 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.equal((await lan.start()).origin, lan.origin);
   const phone = await lan.pair("iPhone");
   const tablet = await lan.pair("Tablet");
+  assert.deepEqual((await lan.state()).devices.map(({ toolApprovals }) => toolApprovals), [true, true]);
+  await lan.admin({ kind: "setToolApprovals", id: tablet.id, enabled: false });
   const { code } = await lan.admin({ kind: "issueCode" });
 
   const restored = await lan.restart();
   assert.equal(restored.origin, lan.origin, "Desktop automatically listens at the same origin");
   assert.equal(restored.code, null, "unused pairing codes do not survive a restart");
   assert.deepEqual(restored.devices.map(({ id, label }) => [id, label]), [[phone.id, "iPhone"], [tablet.id, "Tablet"]]);
+  assert.deepEqual(restored.devices.map(({ toolApprovals }) => toolApprovals), [true, false]);
   assert.equal((await phone.request("GET", "/pair/status")).status, 200);
   assert.deepEqual((await phone.request("GET", "/v1/projects")).body.items.map(({ id }) => id), ["g-a", "g-b"]);
   assert.equal((await phone.request("POST", "/v1/sessions", { projectId: "g-a" }, { "X-CSRF-Token": "" })).body.code, "CSRF");
@@ -92,6 +95,19 @@ test("enabled LAN WebUI and paired browsers survive a Desktop restart", async (t
   assert.equal(stopped.port, lan.port);
   assert.equal((await lan.start()).origin, lan.origin);
   assert.equal((await replacement.request("GET", "/v1/me")).status, 401, "explicit disable forgets all pairings");
+});
+
+test("a legacy pairing with no saved approval preference gets the new default", async (t) => {
+  const lan = await setup(t);
+  await lan.start();
+  const phone = await lan.pair("Phone");
+  const restored = await lan.restart(async () => {
+    const saved = JSON.parse(await readFile(lan.file, "utf8"));
+    delete saved.devices[0].toolApprovals;
+    await writeFile(lan.file, JSON.stringify(saved));
+  });
+  assert.equal(restored.devices[0].toolApprovals, true);
+  assert.equal((await phone.request("GET", "/v1/me")).status, 200);
 });
 
 test("a blocked restore retains the exact binding for retry and can be turned off", async (t) => {

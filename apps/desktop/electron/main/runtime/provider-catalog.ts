@@ -194,6 +194,7 @@ export function createProviderCatalogRuntime({
         (value as T & { autoCollapseSettledGroups?: unknown }).autoCollapseSettledGroups !== false,
       autoCollapseThinking:
         (value as T & { autoCollapseThinking?: unknown }).autoCollapseThinking !== false,
+      sessionContextDefaultOpen: (value as T & { sessionContextDefaultOpen?: unknown }).sessionContextDefaultOpen !== false,
       radialMenu: normalizeRadialMenuPreferences(value.radialMenu),
       ...(Object.prototype.hasOwnProperty.call(value, "sidebarModules")
         ? {
@@ -229,6 +230,7 @@ export function createProviderCatalogRuntime({
       radialMenu?: unknown;
       autoCollapseSettledGroups?: unknown;
       autoCollapseThinking?: unknown;
+      sessionContextDefaultOpen?: unknown;
     };
     if (
       Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
@@ -306,6 +308,9 @@ export function createProviderCatalogRuntime({
       throw Object.assign(new Error("autoCollapseThinking is invalid"), {
         errorCode: ErrorCodes.INVALID_PARAMS,
       });
+    }
+    if (Object.prototype.hasOwnProperty.call(value, "sessionContextDefaultOpen") && typeof value.sessionContextDefaultOpen !== "boolean") {
+      throw Object.assign(new Error("sessionContextDefaultOpen is invalid"), { errorCode: ErrorCodes.INVALID_PARAMS });
     }
     if (
       Object.prototype.hasOwnProperty.call(value, "macosWindowTranslucency") &&

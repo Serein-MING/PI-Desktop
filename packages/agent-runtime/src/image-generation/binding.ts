@@ -1,4 +1,5 @@
 import type { ImageApi, ImageModel, Models } from "@earendil-works/pi-ai";
+import * as openrouterChatImages from "@earendil-works/pi-ai/api/openrouter-chat-images";
 import * as openrouterImages from "@earendil-works/pi-ai/api/openrouter-images";
 import { createAccountModels, type RuntimeProviderConfig } from "../provider-binding.js";
 import { CODEX_IMAGE_VENDOR_KEY, IAGENT_ORIGIN } from "@pi-desktop/shared";
@@ -29,6 +30,21 @@ export type ImageBinding = {
 };
 
 /**
+ * OpenRouter serves image models on two routes, and Pi's catalog names the one
+ * each model uses: chat completions (`openrouter-chat-images`) or
+ * `POST /images` (`openrouter-images`, Pi 1.8+).
+ */
+const OPENROUTER_IMAGE_ADAPTERS = {
+  "openrouter-chat-images": openrouterChatImages,
+  "openrouter-images": openrouterImages,
+} as const;
+type OpenRouterImageApi = keyof typeof OPENROUTER_IMAGE_ADAPTERS;
+
+function isOpenRouterImageApi(api: string | undefined): api is OpenRouterImageApi {
+  return api !== undefined && Object.hasOwn(OPENROUTER_IMAGE_ADAPTERS, api);
+}
+
+/**
  * Whether this endpoint is a signed-in Codex (ChatGPT) account.
  *
  * Such an account serves image generation and editing on the vendor's Codex
@@ -47,14 +63,17 @@ export function createImageBinding(endpoint: ImageEndpoint, downloads: ImageDown
   const providerId = endpoint.vendorKey?.trim() || endpoint.providerId || "pi-desktop-images";
   const codexImages = isCodexImageEndpoint(endpoint);
   const known = codexImages ? undefined : endpoint.nativeModel;
-  if (known && (known.type !== "image" || known.id !== endpoint.modelId || known.api !== "openrouter-images" && known.api !== OPENAI_IMAGES_API))
+  if (known && (known.type !== "image" || known.id !== endpoint.modelId || !isOpenRouterImageApi(known.api) && known.api !== OPENAI_IMAGES_API))
     throw imageError("IMAGE_MODEL_UNAVAILABLE");
-  const native = known?.api === "openrouter-images" || providerId === "openrouter";
+  // An uncatalogued OpenRouter model keeps the chat completions route.
+  const openRouterApi: OpenRouterImageApi | undefined = known && isOpenRouterImageApi(known.api)
+    ? known.api
+    : providerId === "openrouter" ? "openrouter-chat-images" : undefined;
   // OAuth must have an actual image operation, not an invented entitlement:
   // OpenRouter's native one, or the Codex routes behind the account's token.
   const oauthImageApi = codexImages
     ? !!endpoint.resolveAuth
-    : known?.api === "openrouter-images" && !!endpoint.resolveAuth;
+    : isOpenRouterImageApi(known?.api) && !!endpoint.resolveAuth;
   if (endpoint.authKind === "oauth" && !oauthImageApi)
     throw imageError("IMAGE_AUTH_UNSUPPORTED");
   const model: ImageModel<ImageApi> = {
@@ -64,7 +83,7 @@ export function createImageBinding(endpoint: ImageEndpoint, downloads: ImageDown
       cost: { input: NaN, output: NaN, cacheRead: NaN, cacheWrite: NaN },
     }),
     id: endpoint.modelId, provider: providerId,
-    api: endpoint.iagentProtocol === "gemini" ? IAGENT_GEMINI_IMAGES_API : native ? "openrouter-images" : OPENAI_IMAGES_API,
+    api: endpoint.iagentProtocol === "gemini" ? IAGENT_GEMINI_IMAGES_API : openRouterApi ?? OPENAI_IMAGES_API,
     baseUrl: codexImages ? codexImagesBaseUrl(endpoint.baseUrl) : endpoint.baseUrl,
     headers: endpoint.headers,
   };
@@ -76,8 +95,8 @@ export function createImageBinding(endpoint: ImageEndpoint, downloads: ImageDown
   }, {
     models: [model],
     images: {
-      [model.api]: endpoint.iagentProtocol === "gemini" ? iagentGeminiImages(downloads) : native
-        ? openrouterImages
+      [model.api]: endpoint.iagentProtocol === "gemini" ? iagentGeminiImages(downloads) : openRouterApi
+        ? OPENROUTER_IMAGE_ADAPTERS[openRouterApi]
         : openAIImagesAdapter(downloads, endpoint.iagentProtocol === "grok" ? "iagent-grok"
           : endpoint.iagentProtocol === "openai" ? "iagent-openai" : codexImages ? "codex-json" : "multipart"),
     },

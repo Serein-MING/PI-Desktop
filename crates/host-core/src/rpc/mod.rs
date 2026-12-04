@@ -8,12 +8,15 @@ mod market_browse_rpc;
 mod modes_rpc;
 mod plugin_reviews_rpc;
 mod remote_tools;
+mod response_limits;
 mod review_actions_rpc;
 mod scheduled_rpc;
 mod scheduled_settings;
 mod scheduled_tools;
 mod session_configuration;
 mod session_display;
+mod session_restore;
+mod session_turn_admission;
 mod todos;
 mod window_corner_rpc;
 mod window_owner;
@@ -434,9 +437,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 "LIMIT_EXCEEDED",
                             )),
                         };
-                        if let Ok(raw) = serde_json::to_string(&response) {
-                            let _ = tx.send(format!("{raw}\n"));
-                        }
+                        response_limits::send_response(&tx, response);
                         continue 'serve;
                     }
                     StdinEvent::Error(error) => {
@@ -463,7 +464,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 data: None,
                             }),
                         };
-                        let _ = tx.send(format!("{}\n", serde_json::to_string(&resp)?));
+                        response_limits::send_response(&tx, resp);
                         continue 'serve;
                     }
                 };
@@ -490,9 +491,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                                 "HOST_OVERLOADED",
                             )),
                         };
-                        if let Ok(raw) = serde_json::to_string(&response) {
-                            let _ = tx.send(format!("{raw}\n"));
-                        }
+                        response_limits::send_response(&tx, response);
                         continue 'serve;
                     }
                 };
@@ -511,10 +510,7 @@ pub async fn serve(state: Arc<Mutex<AppState>>) -> Result<()> {
                         ),
                     )
                     .await;
-                    let out = response_for(id, handled, committed);
-                    if let Ok(raw) = serde_json::to_string(&out) {
-                        let _ = tx.send(format!("{raw}\n"));
-                    }
+                    response_limits::send_response(&tx, response_for(id, handled, committed));
                 });
             }
             result = &mut writer_done_rx => {
@@ -869,7 +865,7 @@ fn permission_parent_param(params: &Value) -> Result<Option<String>, JsonRpcErro
 /// reaps — so deletion neither blocks on a task settling nor fails with it.
 fn drop_session_side_data(st: &AppState, id: &str) {
     st.background_tasks.stop_session_running(id);
-    scratch::remove_session_dir(&st.data_dir, id);
+    scratch::retire_session_dir(&st.data_dir, id);
     visualizations::remove_session_dir(&st.data_dir, id);
     review::remove_session(&st.data_dir, id);
     st.hashline.drop_session(id);
@@ -1238,6 +1234,16 @@ fn validate_settings_value(value: &Value) -> Result<(), JsonRpcError> {
                 "INVALID_PARAMS",
             ));
         }
+    }
+    if object
+        .get("foregroundCacheWarmingEnabled")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(rpc_err(
+            1002,
+            "foregroundCacheWarmingEnabled must be a boolean",
+            "INVALID_PARAMS",
+        ));
     }
     if let Some(threshold_value) = object.get("largePasteThreshold") {
         let Some(threshold) = threshold_value.as_i64() else {
@@ -2489,7 +2495,7 @@ async fn handle_request(
                 .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
             Ok(json!({ "ok": true }))
         }
-        "review.turns" | "review.changes" | "review.context" => {
+        "review.turns" | "review.changes" | "review.context" | "review.sessionFiles" => {
             let request = review::query::Request::parse(method, params)
                 .map_err(|error| rpc_err(1002, error.to_string(), "INVALID_PARAMS"))?;
             let st = state.lock().await;
@@ -2948,7 +2954,7 @@ async fn handle_request(
                 };
             let session = remote_tools::decorate_session(
                 &st.db,
-                serde_json::to_value(session)
+                serde_json::to_value(*session)
                     .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?,
             )?;
             Ok(json!({ "session": session }))
@@ -3003,60 +3009,21 @@ async fn handle_request(
             )?;
             Ok(json!({ "session": session }))
         }
-        "session.get" => {
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "id required", "INVALID_PARAMS"))?;
-            let message_before = params.get("messageBefore").and_then(|v| v.as_i64());
-            let message_around = params
-                .get("messageAround")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned);
-            let message_limit = params.get("messageLimit").and_then(|v| v.as_i64());
-            if message_before.is_some_and(|value| value < 0)
-                || message_limit.is_some_and(|value| value <= 0)
-                || (message_around.is_some()
-                    && (message_before.is_some() || message_limit.is_none()))
-            {
-                return Err(rpc_err(
-                    1002,
-                    "session read window must use non-negative messageBefore and positive messageLimit",
-                    "INVALID_PARAMS",
-                ));
-            }
-            let content_limit = params
-                .get("contentLimit")
-                .and_then(|v| v.as_u64())
-                .map(|limit| limit.min(256 * 1024) as usize);
-            if params
-                .get("contentLimit")
-                .and_then(|value| value.as_u64())
-                .is_some_and(|value| value == 0)
-            {
-                return Err(rpc_err(
-                    1002,
-                    "session contentLimit must be positive",
-                    "INVALID_PARAMS",
-                ));
-            }
+        "session.restoreContext" => {
             let st = state.lock().await;
-            let session = sessions::get_session_with_options(
-                &st.db,
-                id,
-                sessions::SessionReadOptions {
-                    message_around,
-                    message_before,
-                    message_limit,
-                    content_limit,
-                },
-            )
-            .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?;
-            let session = remote_tools::decorate_session(
-                &st.db,
-                session_display::serialize(&st.db, session)?,
-            )?;
-            Ok(json!({ "session": session }))
+            session_restore::restore_context(&st.db, &params)
+        }
+        "session.getMetadata" => {
+            let st = state.lock().await;
+            session_restore::get_metadata(&st.db, &params)
+        }
+        "session.get" => {
+            let st = state.lock().await;
+            session_restore::get_session(&st.db, &params)
+        }
+        "session.historyPage" => {
+            let st = state.lock().await;
+            session_restore::history_page(&st.db, &params)
         }
         "todos.get" => {
             let session_id = params
@@ -3566,42 +3533,8 @@ async fn handle_request(
         }
 
         "session.beginTurn" => {
-            let session_id = params
-                .get("sessionId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| rpc_err(1002, "sessionId required", "INVALID_PARAMS"))?;
-            let ceiling = turn_permissions::parse_ceiling(params.get("permissionCeiling"))
-                .map_err(|message| rpc_err(1002, message, "INVALID_PARAMS"))?;
             let st = state.lock().await;
-            let provider = params.get("providerId").and_then(Value::as_str);
-            let model = params.get("modelId").and_then(Value::as_str);
-            let turn_id = match params.get("sessionMessageId").and_then(Value::as_str) {
-                Some(message_id) => crate::session_collaboration::begin_turn(
-                    &st.db, session_id, message_id, provider, model,
-                ),
-                None => sessions::begin_turn(&st.db, session_id, provider, model),
-            }
-            .map_err(session_collaboration_rpc_err)?;
-            if let Some(ceiling) = ceiling.as_deref() {
-                // A turn that cannot hold its ceiling must not run at all.
-                if let Err(error) = turn_permissions::record(st.db.conn(), &turn_id, ceiling) {
-                    let code = "PERMISSION_CEILING_UNAVAILABLE";
-                    let mut message = error.to_string();
-                    if let Err(end_error) = sessions::end_turn_settling(
-                        &st.db,
-                        &turn_id,
-                        "error",
-                        Some(code),
-                        None,
-                        false,
-                        false,
-                    ) {
-                        message = format!("{message}; closing the turn failed: {end_error}");
-                    }
-                    return Err(rpc_err(1000, message, code));
-                }
-            }
-            Ok(json!({ "turnId": turn_id, "permissionCeiling": ceiling }))
+            session_turn_admission::begin(&st.db, &params)
         }
         "session.recordUsage" => {
             let session_id = params
@@ -3672,7 +3605,7 @@ async fn handle_request(
                 } else if message.starts_with("session not found") {
                     rpc_err(1007, message, "SESSION_NOT_FOUND")
                 } else {
-                    rpc_err(1000, message, "INTERNAL")
+                    session_collaboration_rpc_err(e)
                 }
             })?;
             Ok(json!({ "entry": entry }))
@@ -4570,6 +4503,7 @@ async fn handle_request(
                         let (req, rx) = st.permissions.create_request_with_risk_and_shell(
                             crate::permissions::PermissionRequestParams {
                                 session_id: &p.session_id,
+                                turn_id: p.turn_id.as_deref(),
                                 tool_call_id: &p.tool_call_id,
                                 tool_name: &p.tool_name,
                                 args_preview: p.args.clone(),
@@ -4603,19 +4537,7 @@ async fn handle_request(
                 }
                 if !cancelled {
                     if let Some(req) = request_opt {
-                        let mut permission_params = json!({
-                            "requestId": req.request_id,
-                            "sessionId": req.session_id,
-                            "toolCallId": req.tool_call_id,
-                            "toolName": req.tool_name,
-                            "risk": req.risk,
-                            "argsPreview": req.args_preview,
-                            "reason": req.reason
-                        });
-                        if let Some(shell_id) = req.command_shell_id.as_deref() {
-                            permission_params["commandShellId"] = json!(shell_id);
-                        }
-                        emit_notification(&tx, "permissions.request", permission_params).await;
+                        emit_notification(&tx, "permissions.request", json!(req)).await;
                         tracing::info!(
                             request_id = %req.request_id,
                             tool = %req.tool_name,
@@ -11664,6 +11586,20 @@ mod image_generation_settings_tests {
 #[cfg(test)]
 mod update_settings_tests {
     use super::*;
+
+    #[test]
+    fn foreground_cache_warming_settings_require_boolean() {
+        for value in [json!(null), json!("true"), json!(1), json!([]), json!({})] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": value})).is_err()
+            );
+        }
+        for enabled in [true, false] {
+            assert!(
+                validate_settings_value(&json!({"foregroundCacheWarmingEnabled": enabled})).is_ok()
+            );
+        }
+    }
 
     #[test]
     fn validates_update_preference_and_reminder_version() {
