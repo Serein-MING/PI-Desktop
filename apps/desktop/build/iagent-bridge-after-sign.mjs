@@ -38,7 +38,7 @@ export async function verifyPackagedIagentBridge(root, { teamId, run = signature
   for (const { path, manifest } of await packagedBridgeEntries(root)) {
     await verifyBridgeBinary(path, manifest);
     if (manifest.platform !== "darwin") continue;
-    run("lipo", ["-verify_arch", manifest.arch === "amd64" ? "x86_64" : manifest.arch, path]);
+    run("lipo", [path, "-verify_arch", manifest.arch === "amd64" ? "x86_64" : manifest.arch]);
     run("codesign", ["--verify", "--strict", "--verbose=2", path]);
     if (teamId) {
       const identity = run("codesign", ["--display", "--verbose=4", path], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });

@@ -250,7 +250,7 @@ test("macOS helper is staged from the upstream tag and published with its post-s
   await verifyPackagedIagentBridge(separateResources, {
     teamId: "ABCD123456",
     run(binary, args) {
-      if (binary === "lipo") assert.deepEqual(args, ["-verify_arch", "arm64", packagedPath]);
+      if (binary === "lipo") assert.deepEqual(args, [packagedPath, "-verify_arch", "arm64"]);
       if (args[0] === "--display") {
         return "Authority=Developer ID Application: Example (ABCD123456)\nTeamIdentifier=ABCD123456\nCodeDirectory v=20500 size=400 flags=0x10000(runtime)\n";
       }

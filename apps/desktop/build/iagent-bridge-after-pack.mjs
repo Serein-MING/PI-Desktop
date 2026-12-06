@@ -43,7 +43,7 @@ export async function packIagentBridge(context, { env = process.env, run = execF
         "--force", "--sign", identity, "--options", "runtime", "--timestamp",
         ...(keychainFile ? ["--keychain", keychainFile] : []), path,
       ]);
-      run("lipo", ["-verify_arch", manifest.arch === "amd64" ? "x86_64" : manifest.arch, path]);
+      run("lipo", [path, "-verify_arch", manifest.arch === "amd64" ? "x86_64" : manifest.arch]);
       run("codesign", ["--verify", "--strict", "--verbose=2", path]);
     }
     const signed = { ...manifest, ...(await inspectBridgeBinary(path, manifest)) };
