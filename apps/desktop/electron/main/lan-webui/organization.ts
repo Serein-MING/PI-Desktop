@@ -54,7 +54,6 @@ export function createLanOrganization(options: {
     } catch {
       return null; // A damaged backup is never replaced from here.
     }
-    if (value === null) return { openProjectPaths: [], sessionView: {}, projectMeta: {}, sessionMeta: {} };
     if (!isRecord(value) || !isRecord(value.projectMeta) || !isRecord(value.sessionMeta)) return null;
     return structuredClone(value) as SidebarRecord;
   };
@@ -88,6 +87,7 @@ export function createLanOrganization(options: {
     patch(entry: LanOrganizationPatch): void {
       const next = ++seq;
       pending.push({ seq: next, entry });
+      // Pending edits remain visible until a trusted renderer writes the first valid snapshot.
       const current = backup();
       if (current) {
         applyPatch(current, entry);

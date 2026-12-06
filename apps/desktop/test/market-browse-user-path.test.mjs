@@ -154,9 +154,11 @@ window.marketProbe = async () => {
   await until(() => lastCall().sort === "name" && settled(), "name sort not requested");
   await scrollEnd();
   await until(() => browseCalls.some((c) => c.sort === "name" && c.page === 2), "name page two not requested");
+  // The next-page observer can ask for Popular page two as soon as page one renders.
+  failNext = (c) => c.sort === "popular" && c.page === 2;
   await click(byText(".plugins-sort-btn", label("sortPopular")), "popular sort missing");
-  await until(() => lastCall().sort === "popular" && lastCall().page === 1 && settled(), "popular not requested");
-  check(lastCall().page === 1 || browseCalls.at(-2)?.page === 1, "sorting must restart the list");
+  await until(() => lastCall().sort === "popular" && settled() && cards().length === first.pageSize, "popular first page did not render");
+  check(pages((c) => c.sort === "popular")[0] === 1, "sorting must restart the list");
   // Popular is Plugin 1, 2, 3… in order; any name-sorted card from the stale
   // page would break that run.
   const popularRun = () => cards().every((name, i) => name === "Plugin " + (i + 1));
@@ -166,7 +168,6 @@ window.marketProbe = async () => {
   check(popularRun(), "a stale next page joined the new list: " + cards().slice(0, 30).join(","));
 
   // A failed page pauses automatic loading until the user retries.
-  failNext = (c) => c.sort === "popular" && c.page === 2;
   await scrollEnd();
   const retry = () => byText(".plugins-load-more button", label("loadMoreRetry"));
   await until(() => retry(), "retry did not appear");

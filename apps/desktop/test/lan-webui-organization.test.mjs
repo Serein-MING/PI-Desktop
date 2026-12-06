@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { register } from "node:module";
@@ -67,10 +67,22 @@ test("a stale renderer snapshot cannot undo an unacknowledged browser edit", (t)
 test("a missing or damaged backup is never replaced from a browser edit", (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), "lan-org-empty-"));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const file = join(dataDir, "sidebar-preferences.json");
   const organization = createLanOrganization({ dataDir });
   organization.patch({ kind: "session", key: "s9", patch: { archived: true } });
-  assert.throws(() => readFileSync(join(dataDir, "sidebar-preferences.json")), /ENOENT/);
-  // The edit stays pending and is applied to the first renderer write.
+  assert.throws(() => readFileSync(file), /ENOENT/);
+  assert.equal(organization.read().sessionMeta.s9.archived, true);
+
+  const damaged = '{"sessionMeta":';
+  writeFileSync(file, damaged);
+  organization.patch({ kind: "session", key: "s10", patch: { archived: true } });
+  assert.equal(readFileSync(file, "utf8"), damaged);
+  assert.equal(organization.read().sessionMeta.s10.archived, true);
+
+  // The first trusted renderer write persists both pending edits.
   const first = organization.overlay({ openProjectPaths: [], projectMeta: {}, sessionMeta: {}, sessionView: {} });
-  assert.equal(first.sessionMeta.s9.archived, true);
+  assert.deepEqual(first.sessionMeta, { s9: { archived: true }, s10: { archived: true } });
+  writeSidebarBackup(dataDir, first);
+  organization.ack(2);
+  assert.deepEqual(organization.read().sessionMeta, first.sessionMeta);
 });

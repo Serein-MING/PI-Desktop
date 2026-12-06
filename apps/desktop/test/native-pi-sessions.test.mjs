@@ -238,6 +238,7 @@ function forkHarness({ host, sidecar, activeTurns = new Map() }) {
   const hostCalls = [];
   const sidecarCalls = [];
   const { registerSessionIpc } = loadSessionIpc({
+    "../iagent/remote/session-mutation": { remoteSessionMutationFor: () => undefined },
     electron: { shell: {} },
     "node:path": nodePath,
     "node:fs": { mkdirSync() {} },

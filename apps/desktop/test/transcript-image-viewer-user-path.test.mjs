@@ -323,7 +323,7 @@ test("transcript images open the zoom viewer over their message's images", {
       stdin: { contents: fixture, resolveDir: join(root, "apps/desktop/src"), loader: "tsx" },
       bundle: true, jsx: "automatic", format: "esm", outfile: join(temp, "fixture.js"),
       conditions: ["style"],
-      loader: { ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".svg": "dataurl" },
+      loader: { ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".svg": "dataurl", ".png": "dataurl" },
       define: { "process.env.NODE_ENV": '"production"', "import.meta.env.DEV": "false" },
     });
     await writeFile(join(temp, "index.html"), `<!doctype html>

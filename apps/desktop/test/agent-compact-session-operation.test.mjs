@@ -56,6 +56,11 @@ function buildHarness({ hostCall, sidecarCall }) {
     setProjectInstructionRoot() {},
   };
   const agentIpc = load("../electron/main/ipc/agent-ipc.ts", {
+    "../agent-host-bridge": {
+      assertRemoteTurnAdmission: (admission) => assert.equal(admission, undefined),
+      promptPrincipalFor: () => ({ subject: "desktop", roles: ["owner"], pairedDevice: true }),
+      remoteTurnAdmissionFor: () => undefined,
+    },
     "@pi-desktop/shared": {
       IPC,
       ErrorCodes,

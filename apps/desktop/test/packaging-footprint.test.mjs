@@ -197,6 +197,10 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
   // in agent-runtime-bundle-package.test.mjs.
   assert.deepEqual(packageJson.build.extraResources, [
     {
+      from: "../../target/iagent-bridge",
+      to: "iagent-bridge",
+    },
+    {
       from: "build/icon.png",
       to: "tray-icon.png",
     },
@@ -225,6 +229,16 @@ test("packaging keeps only shipped locales and excludes non-runtime artifacts", 
       from: "resources/models.dev",
       to: "models.dev",
     },
+  ]);
+  assert.equal(packageJson.build.afterPack, "./build/iagent-bridge-after-pack.mjs");
+  assert.equal(packageJson.build.afterSign, "./build/iagent-bridge-after-sign.mjs");
+  assert.deepEqual(packageJson.build.mac.signIgnore, [
+    "[/]Resources[/]iagent-bridge[/]darwin-(arm64|amd64)[/]iagent-bridge-darwin-(arm64|amd64)$",
+  ]);
+  assert.deepEqual(packageJson.build.win.signExts, [
+    "!iagent-bridge-windows-amd64.exe",
+    "!iagent-bridge-windows-arm64.exe",
+    "!iagent-bridge-windows-386.exe",
   ]);
   assert.doesNotMatch(JSON.stringify(packageJson.build), /node-pty/);
 });

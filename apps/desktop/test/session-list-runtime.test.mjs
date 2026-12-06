@@ -11,6 +11,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 });
 const imports = {
+  "../iagent/remote/session-mutation": { remoteSessionMutationFor: () => undefined },
   electron: { shell: {} },
   "node:fs": fs,
   "node:path": path,

@@ -29,6 +29,7 @@ const collaboration = load("../electron/main/services/session-collaboration.ts",
   "../plugin-agent-complete": {},
 });
 const { registerSessionIpc } = load("../electron/main/ipc/session-ipc.ts", {
+  "../iagent/remote/session-mutation": { remoteSessionMutationFor: () => undefined },
   electron: { shell: {} },
   "node:fs": fs,
   "node:path": path,
