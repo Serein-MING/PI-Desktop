@@ -108,6 +108,9 @@ jobs:
       - name: Unit tests
         run: pnpm -r --if-present test
 
+      - name: CNB release sync tests
+        run: python3 -B -m unittest discover -s .github/scripts -p test_sync_cnb_release.py -v
+
       - name: Rust host-core test
         run: cargo test -p host-core --locked
 
@@ -186,6 +189,13 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Fetch and verify pinned iAgent bridge companion
+        run: |
+          set -euo pipefail
+          bridge_artifacts="$RUNNER_TEMP/iagent-bridge-artifacts"
+          node scripts/prepare-iagent-bridge.mjs --fetch-pinned "$bridge_artifacts" --arch "${MACOS_ARCH:-}"
+          printf 'PI_DESKTOP_IAGENT_BRIDGE_ARTIFACTS=%s\nPI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG=v0.2.4\n' "$bridge_artifacts" >> "$GITHUB_ENV"
 
       - name: Package universal Windows installer
         if: matrix.platform == 'windows'
@@ -291,12 +301,20 @@ jobs:
           test ! -e "${installers[0]}.blockmap"
           node --input-type=module - <<'NODE'
           import { readFileSync } from 'node:fs';
+          import { bridgeTargetName, parseBridgeManifest, readBridgeJson, RELEASE_MANIFEST, verifyBridgeBinary } from './apps/desktop/electron/main/iagent/remote/binary.ts';
+          import { bridgePackageTargets } from './scripts/prepare-iagent-bridge.mjs';
           for (const [directory, expected] of [['win-unpacked', 0x8664], ['win-ia32-unpacked', 0x14c]]) {
+            const app = `apps/desktop/release/${directory}`;
             for (const binary of ['PI-Desktop.exe', 'resources/bin/pi-desktop-host-core.exe']) {
-              const path = `apps/desktop/release/${directory}/${binary}`;
+              const path = `${app}/${binary}`;
               const executable = readFileSync(path);
               const machine = executable.readUInt16LE(executable.readUInt32LE(0x3c) + 4);
               if (machine !== expected) throw new Error(`${path} has the wrong PE architecture`);
+            }
+            for (const target of bridgePackageTargets('win32')) {
+              const bridge = `${app}/resources/iagent-bridge/${bridgeTargetName(target)}`;
+              const manifest = parseBridgeManifest(await readBridgeJson(`${bridge}/${RELEASE_MANIFEST}`), target);
+              await verifyBridgeBinary(`${bridge}/${manifest.filename}`, manifest);
             }
           }
           NODE
@@ -314,9 +332,15 @@ jobs:
           test "${#installers[@]}" -eq 1
           test "${installers[0]}" = "$release/PI-Desktop-$version-$MACOS_ARCH.dmg"
           macho_arch="$MACOS_ARCH"
-          if [[ "$macho_arch" == "x64" ]]; then macho_arch=x86_64; fi
+          bridge_arch="$MACOS_ARCH"
+          if [[ "$MACOS_ARCH" == "x64" ]]; then
+            macho_arch=x86_64
+            bridge_arch=amd64
+          fi
           app="${apps[0]}"
-          for binary in "MacOS/PI-Desktop" "Resources/bin/pi-desktop-host-core" "Frameworks/Electron Framework.framework/Electron Framework"; do
+          bridge="Resources/iagent-bridge/darwin-$bridge_arch"
+          test -f "$app/Contents/$bridge/iagent-bridge-manifest.json"
+          for binary in "MacOS/PI-Desktop" "Resources/bin/pi-desktop-host-core" "Frameworks/Electron Framework.framework/Electron Framework" "$bridge/iagent-bridge-darwin-$bridge_arch"; do
             actual="$(lipo -archs "$app/Contents/$binary")"
             if [[ "$actual" != "$macho_arch" ]]; then
               echo "::error::$binary has architecture $actual, expected $macho_arch"
@@ -334,6 +358,14 @@ jobs:
             apps/desktop/release/PI-Desktop-*-arm64.dmg
             apps/desktop/release/PI-Desktop-*-x64.dmg
             apps/desktop/release/PI-Desktop-Setup-*.exe
+
+      - name: Upload companion bridge artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-bridge-${{ matrix.artifact }}
+          if-no-files-found: error
+          compression-level: 0
+          path: apps/desktop/release/companion/*
 
   publish:
     name: Publish GitHub Release
@@ -358,6 +390,11 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Assemble the tagged iAgent bridge manifest
+        run: |
+          node scripts/prepare-iagent-bridge.mjs --assemble-release dist "$GITHUB_REF_NAME"
+          test -s dist/iagent-bridge-manifest.json
+
       - name: Prepare release notes and installer checksums
         env:
           MACOS_SIGN_RELEASE: ${{ needs.configuration.outputs.macos_signed }}
@@ -367,10 +404,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           name: iAgent Desktop ${{ github.ref_name }}
-          files: |
-            dist/PI-Desktop-Setup-*.exe
-            dist/PI-Desktop-*-arm64.dmg
-            dist/PI-Desktop-*-x64.dmg
+          files: dist/*
           body_path: desktop-release-notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
@@ -379,34 +413,24 @@ jobs:
   publish_cnb:
     name: Publish CNB Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [configuration, build, publish]
+    needs: publish
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    concurrency:
+      group: cnb-release-${{ github.ref_name }}
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: dist-*
-          path: dist
-          merge-multiple: true
-
-      - name: Prepare release notes and installer checksums
-        env:
-          MACOS_SIGN_RELEASE: ${{ needs.configuration.outputs.macos_signed }}
-        run: node scripts/write-desktop-release-notes.mjs "${GITHUB_REF_NAME#v}"
-
       - name: Push tag and publish CNB Release
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           CNB_REPO: ai.iagent.dev/PI-Desktop
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [[ -z "${CNB_TOKEN:-}" ]]; then
@@ -414,14 +438,13 @@ jobs:
             exit 0
           fi
           auth=$(printf 'cnb:%s' "$CNB_TOKEN" | base64 -w0)
-          git -c "http.extraHeader=Authorization: Basic $auth" push --force \
+          printf '::add-mask::%s\n' "$auth"
+          git -c "http.extraHeader=Authorization: Basic $auth" push \
             "https://cnb.cool/${CNB_REPO}.git" \
-            "HEAD:refs/heads/main" \
             "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          # Use the same published body and complete asset set as cnb-sync.yml.
           python3 .github/scripts/sync-cnb-release.py \
             --cnb-repo "${CNB_REPO}" \
-            --tag "${GITHUB_REF_NAME}" \
-            --name "iAgent Desktop ${GITHUB_REF_NAME}" \
-            --body-file desktop-release-notes.md \
-            --commitish "${GITHUB_SHA}" \
-            --files dist/PI-Desktop-Setup-*.exe dist/PI-Desktop-*-arm64.dmg dist/PI-Desktop-*-x64.dmg
+            --from-github-repo "${GITHUB_REPOSITORY}" \
+            --from-github-tag "${GITHUB_REF_NAME}" \
+            --verify-public

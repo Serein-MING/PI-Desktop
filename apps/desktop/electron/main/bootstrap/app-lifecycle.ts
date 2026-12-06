@@ -30,7 +30,7 @@ import type { PluginRuntime } from "../plugin-runtime";
 import type { PluginViewHost } from "../plugin-view-host";
 import type { HostProcess } from "../host-process";
 import { syncPluginDisplayLocale } from "../plugin-display-locale";
-import { createPowerSaveBlockerController } from "../keep-awake";
+import { createPowerSaveBlockerController, createSystemPowerSaveBlockerController } from "../keep-awake";
 import type { PluginAppearance } from "../../shared/plugin-panel-chrome";
 
 export type ApplicationLifecycleState = {
@@ -66,6 +66,7 @@ export type ApplicationLifecycleDependencies = {
   sendToRenderer: (channel: string, payload: unknown) => void;
   safeOpenExternal: (rawUrl: unknown) => Promise<void>;
   showPluginLauncher: () => Promise<void>;
+  keepRemoteInTray?: () => boolean;
   askCloseBehavior: (window: BrowserWindow) => Promise<CloseBehavior | null>;
   applyCloseBehavior: (behavior: CloseBehavior) => void;
   browserHost: BrowserHost;
@@ -100,6 +101,7 @@ export function createApplicationLifecycle({
   safeOpenExternal,
   showPluginLauncher,
   askCloseBehavior,
+  keepRemoteInTray,
   applyCloseBehavior,
   browserHost,
   pluginViews,
@@ -336,6 +338,7 @@ export function createApplicationLifecycle({
       safeOpenExternal,
       showPluginLauncher,
       askCloseBehavior,
+      keepRemoteInTray,
       applyCloseBehavior,
       createTray,
       browserHost,
@@ -577,9 +580,8 @@ export function createApplicationLifecycle({
     "prevent-display-sleep",
     (operation, error) => powerError("display", operation, error),
   );
-  const systemBlocker = createPowerSaveBlockerController(
+  const systemBlocker = createSystemPowerSaveBlockerController(
     powerSaveBlocker,
-    "prevent-app-suspension",
     (operation, error) => powerError("system", operation, error),
   );
 
@@ -588,7 +590,7 @@ export function createApplicationLifecycle({
   }
 
   function applyKeepAwakeWhileRunning(settings?: { keepAwakeWhileRunning?: unknown } | null) {
-    systemBlocker.setEnabled(settings?.keepAwakeWhileRunning === true);
+    systemBlocker.setUserEnabled(settings?.keepAwakeWhileRunning === true);
   }
 
   function disposePowerSaveBlockers() {
@@ -811,6 +813,7 @@ export function createApplicationLifecycle({
     applyMacosWindowTranslucency,
     applyPreventScreenSleep,
     applyKeepAwakeWhileRunning,
+    applyRemoteTurnKeepAwake: systemBlocker.setRemoteActive,
     disposePowerSaveBlockers,
     applyNativeThemeSource,
     applyAppThemePreference,

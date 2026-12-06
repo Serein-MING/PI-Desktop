@@ -55,6 +55,8 @@ export type ShutdownDependencies = {
   disposePowerSaveBlockers: () => void;
   liveCallService?: Pick<LiveCallService, "endForLifecycle">;
   disposeSystemProxyRelay?: () => Promise<void>;
+  keepRemoteInTray?: () => boolean;
+  stopIagentRemote?: () => Promise<void> | undefined;
 };
 
 /** Register the last-window and before-quit resource lifecycle handlers. */
@@ -81,6 +83,8 @@ export function registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
+  keepRemoteInTray,
+  stopIagentRemote,
 }: ShutdownDependencies): void {
   let quitConfirmationPending = false;
   app.on("window-all-closed", () => {
@@ -91,6 +95,7 @@ export function registerShutdownHandlers({
     // last window on Windows/Linux exits the app as before.
     if (process.platform === "darwin") return;
     if (state.closeBehavior === "tray" && state.tray) return;
+    if (keepRemoteInTray?.() && state.tray) return;
     app.quit();
   });
 
@@ -160,6 +165,11 @@ export function registerShutdownHandlers({
       state.toggleWindowAccelerator = null;
     }
     state.shutdownPromise = (async () => {
+      try {
+        await stopIagentRemote?.();
+      } catch {
+        logger.app("lifecycle", "warn", "iAgent remote bridge did not finish shutdown");
+      }
       await liveCallService?.endForLifecycle("app-quit");
       // Close every paired remote host before the local host-core so any
       // in-flight remote turn's abort still goes over a live socket. Bounded

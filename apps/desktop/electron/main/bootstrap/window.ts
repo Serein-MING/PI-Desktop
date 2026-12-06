@@ -140,6 +140,7 @@ export type WindowLifecycleDependencies = {
   resetMenuRendererReady: (window: BrowserWindow) => void;
   safeOpenExternal: (rawUrl: unknown) => Promise<void>;
   showPluginLauncher: () => Promise<void>;
+  keepRemoteInTray?: () => boolean;
   askCloseBehavior: (window: BrowserWindow) => Promise<CloseBehavior | null>;
   applyCloseBehavior: (behavior: CloseBehavior) => void;
   createTray: () => void;
@@ -165,6 +166,7 @@ export async function createWindow({
   safeOpenExternal,
   showPluginLauncher,
   askCloseBehavior,
+  keepRemoteInTray,
   applyCloseBehavior,
   createTray,
   browserHost,
@@ -1121,7 +1123,7 @@ export async function createWindow({
     }
     event.preventDefault();
     void (async () => {
-      if (windowState.closeBehavior === "ask") {
+      if (!keepRemoteInTray?.() && windowState.closeBehavior === "ask") {
         if (windowState.closePromptOpen) return;
         windowState.closePromptOpen = true;
         try {
@@ -1132,7 +1134,7 @@ export async function createWindow({
           windowState.closePromptOpen = false;
         }
       }
-      if (windowState.closeBehavior === "tray") {
+      if (keepRemoteInTray?.() || windowState.closeBehavior === "tray") {
         createTray();
         // The tray is the only way back to a hidden window; if the icon
         // could not be created, fall back to a real quit instead of

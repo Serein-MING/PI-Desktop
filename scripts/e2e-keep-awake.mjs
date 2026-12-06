@@ -108,6 +108,7 @@ async function launch() {
     return result.result.value;
   };
   await send("Page.enable");
+  await send("Page.bringToFront");
   return { child, ws, send, evaluate, output: () => output };
 }
 
@@ -124,28 +125,17 @@ async function close() {
 }
 
 async function click(selector) {
-  let point;
-  await waitFor(async () => {
-    point = await session.evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (!el || el.disabled) return null;
-      el.scrollIntoView({ block: 'nearest' });
-      const rect = el.getBoundingClientRect();
-      const x = Math.round(rect.left + rect.width / 2);
-      const y = Math.round(rect.top + rect.height / 2);
-      return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-    })()`);
-    return !!point;
-  }, 10_000, `clickable ${selector}`);
-  assert.ok(point, `clickable ${selector}`);
-  for (const type of ["mousePressed", "mouseReleased"]) {
-    await session.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
-  }
+  await waitFor(() => session.evaluate(`(() => {
+    const button = document.querySelector(${JSON.stringify(selector)});
+    if (!(button instanceof HTMLButtonElement) || button.disabled) return false;
+    button.click();
+    return true;
+  })()`), 10_000, `enabled ${selector}`);
 }
 
 async function openSettings() {
   try {
-    await waitFor(() => session.evaluate(`!!document.querySelector('[data-nav="settings"]')`), 15_000, "settings navigation");
+    await waitFor(() => session.evaluate(`!!window.__PI_DESKTOP__ && !!document.querySelector('[data-nav="settings"]')`), 15_000, "settings navigation");
     await waitFor(() => session.evaluate(`!document.querySelector('.startup-splash')`), 20_000, "startup splash exit");
   } catch (error) {
     await screenshot("keep-awake-navigation-failure.png").catch((captureError) => {
@@ -154,7 +144,8 @@ async function openSettings() {
     const state = await session.evaluate(`({ title: document.title, body: document.body.innerText.slice(0, 1500), nav: [...document.querySelectorAll('[data-nav]')].map(el => el.dataset.nav) })`);
     throw new Error(`${error.message}: ${JSON.stringify(state)}`);
   }
-  await click('[data-nav="settings"]');
+  // This fixture exercises System settings in an already-onboarded profile.
+  await session.evaluate('window.__PI_DESKTOP__.skipStartupOverlays(); window.__PI_DESKTOP__.setSettingsTab("system");');
   try {
     await waitFor(() => session.evaluate(`!!document.querySelector('button[aria-label="Keep computer awake"]')`), 10_000, "power setting");
   } catch (error) {

@@ -30,6 +30,40 @@ const LANE_SCRIPTS = [
 const SIGNING_IDENTITY = "Developer ID Application: Fixture Publisher (ABCDE12345)";
 const SUBMISSION_ID = "11111111-2222-3333-4444-555555555555";
 
+test("release jobs serialize CNB writes by the resolved tag and keep branch mirroring separate", async () => {
+  const release = await readFile(new URL("../../../.github/workflows/release.yml", import.meta.url), "utf8");
+  const sync = await readFile(new URL("../../../.github/workflows/cnb-sync.yml", import.meta.url), "utf8");
+  const publishCnb = release.split("\n  publish_cnb:\n")[1];
+  const [mirror, mirrorRelease] = sync.split("\n  sync_release:\n");
+  assert.match(publishCnb, /group: cnb-release-\$\{\{ github\.ref_name \}\}/);
+  assert.match(mirrorRelease, /group: cnb-release-\$\{\{ needs\.resolve_release\.outputs\.tag \}\}/);
+  for (const job of [publishCnb, mirrorRelease]) {
+    assert.match(job, /cancel-in-progress: false\s+queue: max/);
+    assert.match(job, /--verify-public/);
+    assert.match(job, /refs\/tags\/.*:refs\/tags\//);
+    assert.doesNotMatch(job, /refs\/heads\/main|--force|--tags/);
+  }
+  assert.match(mirror, /refs\/remotes\/origin\/main:refs\/heads\/main/);
+  assert.match(mirror, /--resolve-github-tag/);
+  assert.doesNotMatch(mirror, /--force|--tags/);
+});
+
+test("all release lanes fetch the pinned bridge and require its packaged and published assets", async () => {
+  const release = await readFile(new URL("../../../.github/workflows/release.yml", import.meta.url), "utf8");
+  const build = release.split("\n  build:\n")[1].split("\n  publish:\n")[0];
+  const fetchStep = "- name: Fetch and verify pinned iAgent bridge companion";
+  assert.match(build, new RegExp(`- name: Install dependencies\\n[^\\n]+\\n\\s+${fetchStep}`));
+  const fetch = build.slice(build.indexOf(fetchStep), build.indexOf("- name: Package universal Windows installer"));
+  assert.match(fetch, /--fetch-pinned "\$bridge_artifacts" --arch "\$\{MACOS_ARCH:-\}"/);
+  assert.match(fetch, /PI_DESKTOP_IAGENT_BRIDGE_ARTIFACTS=%s\\nPI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG=v0\.2\.4/);
+  assert.match(fetch, />> "\$GITHUB_ENV"/);
+  assert.match(build, /resources\/iagent-bridge\/\$\{bridgeTargetName\(target\)\}/);
+  assert.match(build, /Resources\/iagent-bridge\/darwin-\$bridge_arch/);
+  assert.match(build, /name: dist-bridge-.*\n\s+if-no-files-found: error/);
+  assert.match(release, /--assemble-release dist "\$GITHUB_REF_NAME"\n\s+test -s dist\/iagent-bridge-manifest\.json/);
+  assert.match(release, /files: dist\/\*/);
+});
+
 async function writeStubs(bin, log, repoRoot) {
   await mkdir(bin, { recursive: true });
   const stubs = {

@@ -53,3 +53,25 @@ export function createPowerSaveBlockerController(
     },
   };
 }
+
+/** One system blocker shared by the user preference and live remote turns. */
+export function createSystemPowerSaveBlockerController(
+  blocker: PowerSaveBlocker,
+  onError?: (operation: "start" | "stop", error: unknown) => void,
+) {
+  let userEnabled = false;
+  let remoteActive = false;
+  const controller = createPowerSaveBlockerController(blocker, "prevent-app-suspension", onError);
+  return {
+    reconcile: controller.reconcile,
+    dispose: controller.dispose,
+    setUserEnabled(value: boolean) {
+      userEnabled = value;
+      controller.setEnabled(userEnabled || remoteActive);
+    },
+    setRemoteActive(value: boolean) {
+      remoteActive = value;
+      controller.setEnabled(userEnabled || remoteActive);
+    },
+  };
+}

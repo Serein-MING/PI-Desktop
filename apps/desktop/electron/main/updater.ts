@@ -1,7 +1,7 @@
 /**
- * App auto-update via electron-updater against GitHub Releases.
+ * App auto-update via electron-updater.
  *
- * Official Windows and macOS installers use the latest stable release API.
+ * Official Windows and macOS installers discover the latest stable release on CNB.
  * Discovery tracks stable releases so RC installs graduate to newer stables.
  * Delivery mode per install:
  *  - Windows NSIS / Linux AppImage / Developer ID-signed macOS → full in-app flow: silent
@@ -24,7 +24,6 @@ import electronUpdaterPkg from "electron-updater";
 import type { AppUpdater, UpdateInfo, ProgressInfo } from "electron-updater";
 import {
   formatChangelogNotes,
-  GITHUB_REPO,
   IPC,
   type UpdatePreference,
   type UpdateState,
@@ -51,7 +50,11 @@ import {
   type WindowsDistribution,
 } from "./update-policy";
 import { ManualUpdateReminderTracker } from "./manual-update-reminder";
-import { ReleaseInstallerProvider } from "./release-installer-provider";
+import {
+  CNB_RELEASES_PAGE,
+  redactCnbAssetUrls,
+  ReleaseInstallerProvider,
+} from "./release-installer-provider";
 
 export { resolveUpdateMode } from "./update-policy";
 export type { WindowsDistribution } from "./update-policy";
@@ -73,14 +76,20 @@ function createRelocatedUpdater(
   return platform === "win32" ? new RelocatedNsisUpdater(baseCachePath) : null;
 }
 
-export const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
+export const RELEASES_URL = CNB_RELEASES_PAGE + "/latest";
 
 const AUTO_CHECK_INITIAL_DELAY_MS = 15_000;
 const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
-/** Auto-check wait. Chromium's GitHub hang is ~60s; do not pin UI on that. */
+/** Keep background feed checks from pinning the update state. */
 export const AUTO_CHECK_TIMEOUT_MS = 8_000;
 /** Manual check can wait a bit longer; still far below the socket timeout. */
 export const MANUAL_CHECK_TIMEOUT_MS = 15_000;
+
+function safeUpdaterError(error: unknown): Error {
+  const original = error instanceof Error ? error.message : String(error);
+  const message = redactCnbAssetUrls(original);
+  return error instanceof Error && message === original ? error : new Error(message);
+}
 
 export type UpdaterSettings = {
   updatePreference?: unknown;
@@ -96,6 +105,8 @@ export type UpdaterOptions = {
   persistLastNotifiedVersion?: (version: string) => Promise<void>;
   /** Persists the version whose update notice the user dismissed (#1317). */
   persistDismissedVersion?: (version: string | null) => Promise<void>;
+  /** Awaited before launch. Providing a hook disables automatic installation on app quit. */
+  beforeInstall?: () => Promise<void>;
   /** Overrides the Electron singleton in controller tests. */
   autoUpdater?: AppUpdater;
   /**
@@ -130,6 +141,7 @@ export class AppUpdaterController {
   private readonly persistDismissedVersion?: (
     version: string | null,
   ) => Promise<void>;
+  private readonly beforeInstall?: () => Promise<void>;
   private dismissedVersionPersistence: Promise<void> = Promise.resolve();
   private readonly manualReminderTracker = new ManualUpdateReminderTracker();
   private preference: UpdatePreference;
@@ -148,6 +160,7 @@ export class AppUpdaterController {
   private initialTimer: NodeJS.Timeout | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
   private listenersAttached = false;
+  private installInProgress = false;
   /**
    * Set before a downloaded update is handed to the platform installer.
    *
@@ -210,6 +223,7 @@ export class AppUpdaterController {
     this.readUpdateSettings = options.readUpdateSettings;
     this.persistLastNotifiedVersion = options.persistLastNotifiedVersion;
     this.persistDismissedVersion = options.persistDismissedVersion;
+    this.beforeInstall = options.beforeInstall;
     const mode = resolveUpdateModePolicy(
       platform,
       isPackaged,
@@ -246,6 +260,7 @@ export class AppUpdaterController {
     if (isPackaged && (platform === "win32" || (platform === "darwin" && !macUpdatesCapable))) {
       this.autoUpdater.setFeedURL({ provider: "custom", updateProvider: ReleaseInstallerProvider });
       this.autoUpdater.disableDifferentialDownload = true;
+      this.autoUpdater.disableWebInstaller = true;
     }
     this.cacheMaintenance = new UpdateCacheMaintenance({
       resourcesPath: process.resourcesPath,
@@ -356,7 +371,7 @@ export class AppUpdaterController {
       this.state.availableVersion !== undefined &&
       this.dismissedVersion === this.state.availableVersion;
     this.autoUpdater.autoDownload = mode === "in-app" && !dismissed;
-    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app" && !dismissed;
+    this.autoUpdater.autoInstallOnAppQuit = mode === "in-app" && !dismissed && !this.beforeInstall;
     if (!preferenceChanged) return;
 
     const patch: Partial<UpdateState> = {
@@ -460,33 +475,20 @@ export class AppUpdaterController {
     // Do not let cached updates download or install before Host preferences load.
     this.autoUpdater.autoDownload = false;
     this.autoUpdater.autoInstallOnAppQuit = false;
-    // electron-updater defaults allowPrerelease=true when the installed
-    // version has a prerelease component (e.g. 0.2.0-rc.6). That pins the
-    // GitHub provider to the same custom channel ("rc") and never offers a
-    // newer stable release such as 0.2.2. Always track GitHub's latest
-    // stable release so RC installs can graduate to stable.
+    // Prerelease installs graduate to a newer stable version.
     this.autoUpdater.allowPrerelease = false;
     // Selecting a channel in electron-updater opts into downgrades by default.
     this.autoUpdater.allowDowngrade = false;
-    // Only automatic mode may install on quit; manual mode never hands an
-    // installer a no-install/portable directory.
+    const logDiagnostic = (level: "info" | "warn" | "error" | "debug", message: unknown) => {
+      this.logger.app("updater", level, "updater diagnostic", {
+        data: { detail: redactCnbAssetUrls(String(message)) },
+      });
+    };
     this.autoUpdater.logger = {
-      info: (m: unknown) =>
-        this.logger.app("updater", "info", "updater diagnostic", {
-          data: { detail: String(m) },
-        }),
-      warn: (m: unknown) =>
-        this.logger.app("updater", "warn", "updater diagnostic", {
-          data: { detail: String(m) },
-        }),
-      error: (m: unknown) =>
-        this.logger.app("updater", "error", "updater diagnostic", {
-          data: { detail: String(m) },
-        }),
-      debug: (m: unknown) =>
-        this.logger.app("updater", "debug", "updater diagnostic", {
-          data: { detail: String(m) },
-        }),
+      info: (message: unknown) => logDiagnostic("info", message),
+      warn: (message: unknown) => logDiagnostic("warn", message),
+      error: (message: unknown) => logDiagnostic("error", message),
+      debug: (message: unknown) => logDiagnostic("debug", message),
     };
 
     this.autoUpdater.on("checking-for-update", () => {
@@ -501,7 +503,7 @@ export class AppUpdaterController {
       const dismissed = this.dismissedVersion === info.version;
       const automatic = this.state.mode === "in-app" && !dismissed;
       this.autoUpdater.autoDownload = automatic;
-      this.autoUpdater.autoInstallOnAppQuit = automatic;
+      this.autoUpdater.autoInstallOnAppQuit = automatic && !this.beforeInstall;
       this.setState({
         status: automatic ? "downloading" : "available",
         availableVersion: info.version,
@@ -543,7 +545,7 @@ export class AppUpdaterController {
       const dismissed = this.dismissedVersion === info.version;
       const automatic = this.state.mode === "in-app" && !dismissed;
       this.activeDownloadCancellation = undefined;
-      this.autoUpdater.autoInstallOnAppQuit = automatic;
+      this.autoUpdater.autoInstallOnAppQuit = automatic && !this.beforeInstall;
       this.setState({
         status: automatic ? "downloaded" : "available",
         availableVersion: info.version,
@@ -567,10 +569,13 @@ export class AppUpdaterController {
       });
     });
     this.autoUpdater.on("error", (error: Error) => {
-      // Auto checks fail quietly (offline, private repo, rate limits);
-      // the renderer only surfaces errors when `manual` is set.
-      this.logger.app("updater", "warn", "updater error", { data: String(error) });
-      this.setState({ status: "error", error: error.message });
+      this.activeDownloadCancellation = undefined;
+      if (this.installInProgress) this.installRequested = false;
+      // The renderer only surfaces errors when `manual` is set.
+      this.logger.app("updater", "warn", "updater error", {
+        data: redactCnbAssetUrls(String(error)),
+      });
+      this.setState({ status: "error", error: safeUpdaterError(error).message });
     });
   }
 
@@ -630,7 +635,7 @@ export class AppUpdaterController {
           this.setState({ status: "error", error: "update check timed out" });
           throw error;
         }
-        // Auto checks fail quietly. Drop "checking" so a 60s GitHub hang
+        // Auto checks fail quietly. Drop "checking" so a hung request
         // cannot skip the next interval or freeze Settings on a spinner.
         // Read through getState(): check() already narrowed this.state.status
         // away from "checking", but the checking-for-update listener can set
@@ -642,7 +647,7 @@ export class AppUpdaterController {
       }
       // The 'error' listener already recorded state; rethrow for manual
       // callers so the invoke rejects and the UI can toast it.
-      if (options.manual) throw error;
+      if (options.manual) throw safeUpdaterError(error);
     }
     return this.state;
   }
@@ -655,7 +660,11 @@ export class AppUpdaterController {
     if (this.state.status === "downloading" || this.state.status === "downloaded") {
       return this.state;
     }
-    await this.autoUpdater.downloadUpdate();
+    try {
+      await this.autoUpdater.downloadUpdate();
+    } catch (error) {
+      throw safeUpdaterError(error);
+    }
     return this.state;
   }
 
@@ -671,15 +680,40 @@ export class AppUpdaterController {
   }
 
   /** Quit and install a downloaded update (in-app mode). */
-  install(): void {
+  async install(): Promise<void> {
+    if (this.installInProgress || this.installRequested) {
+      throw new Error("update installation is already in progress");
+    }
     if (this.state.mode !== "in-app" || this.state.status !== "downloaded") {
       throw new Error("no downloaded update to install");
     }
-    // Marked before the call: quitAndInstall spawns the installer itself, so
-    // the shutdown handler must already know this quit is the update restart.
-    this.installRequested = true;
-    // Fires 'before-quit' first, so host/sidecar shutdown still runs.
-    this.autoUpdater.quitAndInstall(false, true);
+    const version = this.state.availableVersion;
+    this.installInProgress = true;
+    this.manualRequested = true;
+    try {
+      // The library's synchronous install-on-quit fallback is disabled when
+      // a hook is configured, so it cannot bypass this awaited shutdown.
+      await this.beforeInstall?.();
+      if (this.disposed || this.state.mode !== "in-app" || this.state.status !== "downloaded" ||
+          this.state.availableVersion !== version) {
+        throw new Error("downloaded update changed before installation");
+      }
+      // The installer starts before quit, so the shutdown handler must
+      // already know this quit is the update restart.
+      this.installRequested = true;
+      this.autoUpdater.quitAndInstall(false, true);
+      if (!this.installRequested) {
+        throw new Error(this.state.error ?? "update installer could not start");
+      }
+    } catch (error) {
+      this.installRequested = false;
+      const failure = safeUpdaterError(error);
+      this.logger.app("updater", "error", "update installation failed", { data: failure.message });
+      if (!this.disposed) this.setState({ status: "error", error: failure.message });
+      throw failure;
+    } finally {
+      this.installInProgress = false;
+    }
   }
   /** Adopt legacy NSIS cache files before the first update check. */
   reclaimRelocatedUpdateCache(): Promise<void> {
@@ -694,7 +728,7 @@ export class AppUpdaterController {
   }
 
   /**
-   * Schedule background GitHub feed checks. Never await this from boot: the
+   * Schedule background update checks. Never await this from boot: the
    * first check is delayed and time-bounded so a hung feed cannot block the
    * first window or pin the updater on `checking`.
    */

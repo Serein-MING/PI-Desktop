@@ -6,6 +6,10 @@
   the reserved RACP-GRPC, and the Host link
 - Does not weaken: local MCP, host-core, plugin, or provider-secret boundaries
 
+The following pairing and Gateway rules describe RACP. The opt-in iAgent Coding
+connection has its own authenticated device binding and local companion
+boundary. See [iAgent cloud remote access](../../adr/iagent-cloud-remote-bridge.md).
+
 ## 1. Security goals
 
 Remote control MUST provide:

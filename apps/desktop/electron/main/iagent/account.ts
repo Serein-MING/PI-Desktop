@@ -36,16 +36,22 @@ export class IagentAccount {
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   private readonly language: () => string;
+  private readonly onInvalidate?: (session: IagentSession) => Promise<void> | void;
+  private revoking?: IagentSession;
   private stored?: IagentSession;
   private loaded?: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
   private challenge?: { id: string; token: string; expiresAt: number };
 
-  constructor(options: { call: IagentHostCall; fetchImpl?: typeof fetch; now?: () => number; language: () => string }) {
+  constructor(options: {
+    call: IagentHostCall; fetchImpl?: typeof fetch; now?: () => number; language: () => string;
+    onInvalidate?: (session: IagentSession) => Promise<void> | void;
+  }) {
     this.call = options.call;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.now = options.now ?? Date.now;
     this.language = options.language;
+    this.onInvalidate = options.onInvalidate;
   }
 
   async session(): Promise<IagentSession | undefined> {
@@ -68,13 +74,13 @@ export class IagentAccount {
   }
 
   assertSession(session: IagentSession) {
-    if (this.stored !== session || session.expired) throw new Error("iAgent account changed or expired");
+    if (this.stored !== session || session.expired || this.revoking === session) throw new Error("iAgent account changed or expired");
   }
 
   login(email: unknown, password: unknown) {
     return this.exclusive(async () => {
       const session = await this.session();
-      if (session && !session.expired) throw new Error("Disconnect the active iAgent account first");
+      if (session && (!session.expired || this.revoking === session)) throw new Error("Disconnect the active iAgent account first");
       if (typeof email !== "string" || !email.trim() || email.length > 320 ||
         typeof password !== "string" || !password || password.length > 4096) throw new Error("Invalid iAgent credentials");
       this.challenge = undefined;
@@ -85,6 +91,7 @@ export class IagentAccount {
         this.challenge = { id, token: result.temp_token, expiresAt: this.now() + 5 * 60_000 };
         return { requiresTwoFactor: true as const, challengeId: id };
       }
+      if (session) await this.onInvalidate?.(session);
       await this.save(this.authResponse(result));
       return { requiresTwoFactor: false as const };
     });
@@ -98,22 +105,34 @@ export class IagentAccount {
       const result = await this.request<AuthResponse>("/api/v1/auth/login/2fa", {
         body: { temp_token: challenge.token, totp_code: code.trim() },
       });
+      const session = await this.session();
+      if (session && (!session.expired || this.revoking === session)) throw new Error("Disconnect the active iAgent account first");
+      if (session) await this.onInvalidate?.(session);
       await this.save(this.authResponse(result));
       this.challenge = undefined;
     });
   }
 
-  logout() {
-    return this.exclusive(async () => {
-      const session = await this.session();
-      await this.call("secrets.delete", { secretRef: sessionRef });
-      this.stored = undefined;
-      this.challenge = undefined;
-      // Local sign-out also succeeds when the remote revocation endpoint is offline.
-      if (session?.refresh) {
-        void this.request("/api/v1/auth/logout", { body: { refresh_token: session.refresh } }).catch(() => undefined);
-      }
-    });
+  async logout() {
+    const session = await this.session();
+    if (session && this.revoking === session) throw new Error("iAgent sign-out is in progress");
+    this.revoking = session;
+    try {
+      // Revoke admission before entering the credential queue. A remote turn
+      // waiting for credential refresh can then settle without a lock cycle.
+      if (session) await this.onInvalidate?.(session);
+      await this.exclusive(async () => {
+        if (this.stored !== session) throw new Error("iAgent account changed during sign-out");
+        await this.call("secrets.delete", { secretRef: sessionRef });
+        this.stored = undefined;
+        this.challenge = undefined;
+        if (session?.refresh) {
+          void this.request("/api/v1/auth/logout", { body: { refresh_token: session.refresh } }).catch(() => undefined);
+        }
+      });
+    } finally {
+      if (this.revoking === session) this.revoking = undefined;
+    }
   }
 
   catalog(force: boolean) {
@@ -168,20 +187,34 @@ export class IagentAccount {
       if (session.access !== rejected && session.expiresAt - this.now() > 60_000) return session.access;
       if (!session.refresh) {
         if (!rejected && session.expiresAt > this.now()) return session.access;
-        session.expired = true;
+        this.markExpired(session);
         throw new Error("iAgent session expired");
       }
       try {
         const result = await this.request<AuthResponse>("/api/v1/auth/refresh", {
           body: { refresh_token: session.refresh },
         });
+        this.assertSession(session);
         await this.save(this.authResponse(result, session), session);
         return session.access;
       } catch (error) {
-        if (error instanceof IagentHttpError && [400, 401, 403].includes(error.status)) session.expired = true;
+        if (session.expiresAt <= this.now() || (error instanceof IagentHttpError && [400, 401, 403].includes(error.status))) {
+          this.markExpired(session);
+        }
         throw error;
       }
     });
+  }
+
+  private markExpired(session: IagentSession) {
+    if (session.expired) return;
+    // The callback cuts off local admission synchronously. Its network and
+    // queue cleanup must never wait on the account lock held by this refresh.
+    try {
+      void Promise.resolve(this.onInvalidate?.(session)).catch(() => undefined);
+    } finally {
+      session.expired = true;
+    }
   }
 
   private exclusive<T>(action: () => Promise<T>): Promise<T> {

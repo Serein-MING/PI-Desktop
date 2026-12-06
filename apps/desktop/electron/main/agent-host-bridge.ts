@@ -1,5 +1,7 @@
 import {
   AgentHost,
+  IAGENT_REMOTE_PRINCIPAL,
+  type IagentRemoteAdmission,
   RacpError,
   TRUSTED_MODE_ORIGIN,
   TRUSTED_BACKGROUND_CONTINUATION,
@@ -34,6 +36,24 @@ import { IPC, isGlobalPermissionMode } from "@pi-desktop/shared";
 import { publishLanAgentEvent } from "./lan-webui/agent-tap";
 import { backgroundContinuationRequest } from "./runtime/background-continuations";
 import { modeContinuationRequest } from "./runtime/mode-runs";
+
+const remoteTurnAdmissions = new WeakMap<object, IagentRemoteAdmission>();
+const promptPrincipals = new WeakMap<object, Principal>();
+
+export function promptPrincipalFor(request: object): Principal {
+  return promptPrincipals.get(request) ?? DESKTOP_PRINCIPAL;
+}
+
+/** Only an in-process Agent Host invocation carries a remote admission. */
+export function remoteTurnAdmissionFor(request: object): IagentRemoteAdmission | undefined {
+  return remoteTurnAdmissions.get(request);
+}
+
+export function assertRemoteTurnAdmission(admission: IagentRemoteAdmission | undefined): void {
+  if (admission && !admission.isCurrent()) {
+    throw Object.assign(new Error("The iAgent binding has closed"), { errorCode: "FORBIDDEN" });
+  }
+}
 
 type IpcInvoke = (channel: string, args: readonly unknown[]) => Promise<unknown>;
 
@@ -149,6 +169,9 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
         const modeOrigin = request[TRUSTED_MODE_ORIGIN];
         const background = request[TRUSTED_BACKGROUND_CONTINUATION];
         if (background) backgroundContinuationRequest(promptRequest, background);
+        const remote = request.principal[IAGENT_REMOTE_PRINCIPAL];
+        if (remote) remoteTurnAdmissions.set(promptRequest, remote);
+        promptPrincipals.set(promptRequest, request.principal);
         const result = (await options.invoke(options.channels.agentPrompt, [
           modeOrigin ? modeContinuationRequest(promptRequest, modeOrigin) : promptRequest,
         ])) as { accepted?: boolean; turnId: string };
@@ -180,16 +203,17 @@ export function createAgentHostBridge(options: AgentHostBridgeOptions) {
     async steer(request: TurnSteerRequest) {
       if (request.sessionMessageId !== undefined) return { accepted: false };
       try {
-        const result = (await options.invoke(options.channels.agentSteer, [
-          {
-            sessionId: request.sessionId,
-            expectedTurnId: request.turnId,
-            content: request.content,
-            ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
-            ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
-            ...(request.attachments ? { attachments: request.attachments } : {}),
-          },
-        ])) as { accepted?: boolean } | undefined;
+        const steerRequest = {
+          sessionId: request.sessionId,
+          expectedTurnId: request.turnId,
+          content: request.content,
+          ...(request.userMessageId ? { messageId: request.userMessageId } : {}),
+          ...(request.voiceOrigin ? { voiceOrigin: request.voiceOrigin } : {}),
+          ...(request.attachments ? { attachments: request.attachments } : {}),
+        };
+        const remote = request.principal[IAGENT_REMOTE_PRINCIPAL];
+        if (remote) remoteTurnAdmissions.set(steerRequest, remote);
+        const result = (await options.invoke(options.channels.agentSteer, [steerRequest])) as { accepted?: boolean } | undefined;
         return { accepted: result?.accepted !== false };
       } catch (error) {
         options.log("warn", "agent host steer failed", {

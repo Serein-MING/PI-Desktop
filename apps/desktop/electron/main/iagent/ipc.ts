@@ -9,6 +9,16 @@ export function registerIagentIpc(registrar: IpcRegistrar, iagent: IagentIntegra
       return action(input);
     });
   };
+  const remote = <Input>(channel: string, action: (input: Input) => Promise<unknown>) => {
+    registrar.handleWithEvent(channel, async (event, input: Input) => {
+      registrar.assertMainWindowSender(event);
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+          event.senderFrame.url !== event.sender.getURL()) throw new Error("iAgent remote settings require the Main window");
+      return action(input);
+    });
+  };
+  remote(IPC.invoke.iagentRemoteStatus, iagent.remoteStatus);
+  remote(IPC.invoke.iagentRemoteAction, iagent.remoteAction);
   handle(IPC.invoke.iagentStatus, () => iagent.status());
   handle(IPC.invoke.iagentLogin, iagent.login);
   handle(IPC.invoke.iagentConfirm, iagent.confirm);

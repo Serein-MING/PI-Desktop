@@ -8,8 +8,18 @@ import type {
   RacpRole,
 } from "@pi-desktop/shared";
 
+/** Main-only authority for a live, authenticated iAgent device binding. */
+export const IAGENT_REMOTE_PRINCIPAL: unique symbol = Symbol("pi-desktop.iagentRemote");
+export const IAGENT_REMOTE_SUBJECT_PREFIX = "iagent-remote:";
+
+export type IagentRemoteAdmission = {
+  isCurrent(): boolean;
+  authorizeSession(sessionId: string): Promise<void>;
+};
+
 /** Who is calling. The local desktop uses an `owner` principal with `pairedDevice`. */
 export type Principal = {
+  [IAGENT_REMOTE_PRINCIPAL]?: IagentRemoteAdmission;
   subject: string;
   roles: RacpRole[];
   /** The SSH-paired desktop device, exempt from the remote ceiling by default. */

@@ -19,11 +19,19 @@ import type {
  */
 
 let groups: ProjectGroupRecord[] | null = null;
+const groupListeners = new Set<() => void>();
+
+export function onWorkspaceGroupsChanged(listener: () => void): () => void {
+  groupListeners.add(listener);
+  return () => { groupListeners.delete(listener); };
+}
 
 export function rememberProjectGroups(
   next: readonly ProjectGroupRecord[] | null,
 ): void {
+  const changed = groupListeners.size > 0 && JSON.stringify(groups) !== JSON.stringify(next);
   groups = next ? [...next] : null;
+  if (changed) for (const listener of groupListeners) listener();
 }
 
 export function knownProjectGroups(): ProjectGroupRecord[] | null {
@@ -128,4 +136,17 @@ export function pluginWorkspaceInfo(path: string | null): PluginWorkspaceInfo | 
   }
   const name = path.split(/[\\/]/).filter(Boolean).at(-1) || path;
   return { path, name, ...workspaceRootsFor(path) };
+}
+
+/** The iAgent wire uses opaque project and root IDs, independently of plugin workspace paths. */
+export const remoteProjectId = (groupId: string) => `/pi-desktop/${groupId}`;
+
+export function localProjectGroupForPath(groups: readonly ProjectGroupRecord[], path: string) {
+  const normalize = (value: string) => {
+    const normalized = value.replaceAll("\\", "/").replace(/^\/\/\?\/(?=[A-Za-z]:)/, "").replace(/\/+$/, "");
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  const wanted = normalize(path);
+  return groups.find((group) => !group.remote &&
+    [group.primaryPath, ...group.roots.map((root) => root.path)].some((root) => normalize(root) === wanted));
 }

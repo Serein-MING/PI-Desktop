@@ -988,3 +988,18 @@ card and the LAN admin channel is unavailable even with a saved LAN binding.
   only; Desktop uses its ordinary attachment display and permission policy.
 - **Specs:** [LAN WebUI conversation and access](../../01-product/03-lan-webui-mvp.md).
 - **Acceptance:** B, C, E; W04, W05, W06, W07.
+
+## iAgent Coding through PI-Desktop
+
+- Start with a signed-in account and remote access off. Opt in and verify the
+  same device and project catalog from an authenticated browser.
+- Send a turn using a configured Desktop model. Verify the Host holds it to an
+  ask ceiling, the browser and Desktop see matching transcript rows, and
+  Desktop-only views project as text.
+- With the approval toggle off, the browser can answer its own turn and loses
+  access to approvals from Desktop turns. Check that a stale decision cannot
+  settle a different turn.
+- Unlink while the control plane is unreachable. Confirm local admission and
+  queued remote work stop immediately, then verify unlink retries on recovery.
+- Quit or install an update while connected. Confirm the companion has exited
+  and closed its pipes before Host teardown or installer launch.

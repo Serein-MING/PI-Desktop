@@ -4,7 +4,7 @@ import {
   type RacpPermissionMode,
   type RacpPolicy,
 } from "@pi-desktop/shared";
-import type { Principal } from "./ports.js";
+import { IAGENT_REMOTE_PRINCIPAL, type Principal } from "./ports.js";
 
 /** In-process admission marker set by the authenticated LAN WebUI edge. */
 export const TRUSTED_LAN_WEBUI_TURN: unique symbol = Symbol("pi-desktop.lanWebUiTurn");
@@ -15,6 +15,8 @@ export function turnPermissionPolicy(
   principal: Principal,
   lanWebUi: boolean,
 ) {
+  if (principal[IAGENT_REMOTE_PRINCIPAL]) return { effectivePermissionMode: "ask" as const, permissionCeiling: "ask" as const };
+
   // The maximum ceiling leaves the live Desktop policy in charge of tools
   // while keeping the durable safeguards of a ceiling-bound turn.
   if (lanWebUi) return { effectivePermissionMode: sessionMode, permissionCeiling: "auto" as const };

@@ -2,7 +2,7 @@ export const PROTOCOL_VERSION = 11 as const;
 export const SCHEMA_VERSION = 36 as const;
 export const APP_ID = "net.aiuo.pi-desktop";
 export const APP_NAME = "PI-Desktop";
-export const APP_VERSION = "0.25.0-beta.2";
+export const APP_VERSION = "0.25.0-beta.3";
 
 export const APP_MENU_COMMANDS = [
   "newTask",
@@ -207,6 +207,7 @@ export const IPC = {
     settingsGet: "pi-desktop/settings/get",
     settingsSet: "pi-desktop/settings/set",
     sidebarPreferencesGet: "pi-desktop/sidebar/preferences/get",
+    sidebarPreferencesAck: "pi-desktop/sidebarPreferences/ack",
     sidebarPreferencesSet: "pi-desktop/sidebar/preferences/set",
     lanWebUiAdmin: "pi-desktop/lan-webui/admin",
     configSyncGetState: "pi-desktop/configSync/getState",
@@ -312,6 +313,8 @@ export const IPC = {
     remoteHostCreateSession: "pi-desktop/remoteHost/createSession",
     remoteHostSyncProviders: "pi-desktop/remoteHost/syncProviders",
     providersList: "pi-desktop/providers/list",
+    iagentRemoteStatus: "pi-desktop/iagent/remote/status",
+    iagentRemoteAction: "pi-desktop/iagent/remote/action",
     iagentStatus: "pi-desktop/iagent/status",
     iagentLogin: "pi-desktop/iagent/login",
     iagentConfirm: "pi-desktop/iagent/confirm",
@@ -581,6 +584,7 @@ export const IPC = {
     modesCatalogChanged: "pi-desktop/modes/event/catalogChanged",
     todosChanged: "pi-desktop/todos/event/changed",
     providersOauth: "pi-desktop/providers/oauth/event",
+    iagentRemoteChanged: "pi-desktop/iagent/remote/changed",
     iagentChanged: "pi-desktop/iagent/event/changed",
     mcpOauth: "pi-desktop/mcp/oauth/event",
     updatesState: "pi-desktop/updates/event/state",

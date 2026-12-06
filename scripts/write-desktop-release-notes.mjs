@@ -16,8 +16,10 @@ export async function writeDesktopReleaseNotes(directory, output, version, { mac
     `PI-Desktop-${version}-x64.dmg`,
   ];
   const files = await readdir(directory, { withFileTypes: true });
-  if (files.length !== installers.length ||
-      files.some((file) => !file.isFile() || !installers.includes(file.name))) {
+  const filenames = new Set(files.map((file) => file.name));
+  if (!installers.every((name) => filenames.has(name)) ||
+      files.some((file) => !file.isFile() || !/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(file.name) ||
+        (/^PI-Desktop-(?:Setup-\d|\d+\.)/.test(file.name) && !installers.includes(file.name)))) {
     throw new Error("A desktop release must contain exactly one Windows EXE and both macOS DMGs");
   }
   const checksums = Object.fromEntries(

@@ -1,3 +1,4 @@
+import { assertRemoteTurnAdmission, promptPrincipalFor, remoteTurnAdmissionFor } from "../agent-host-bridge";
 import { backgroundContinuationOrigin, backgroundCompletionMessage } from "../runtime/background-continuations";
 import { expandMcpInvocation } from "../composer-mcp";
 import { IPC, ErrorCodes, compactionRecordId, composeMentionPrompt, findSkillMentions, isGlobalPermissionMode, isRpcTimeoutError, type AgentEventEnvelope, type AgentPromptRequest, type AgentSteerRequest, type UiMessage, type AgentQueuePushRequest, type AgentStopRequest, type AgentStopSubagentsRequest, type AskToolResolution, type GlobalPermissionMode, type MessageUsage, type PendingInteractiveRequests, type PlanExecutionFinishStatus, type PlanResolutionResult, type PlanResolveRequest, type VoiceOrigin } from "@pi-desktop/shared";
@@ -148,6 +149,8 @@ export function registerAgentIpc({
         errorCode: ErrorCodes.INVALID_ARGUMENT,
       });
     }
+    const remote = remoteTurnAdmissionFor(req);
+    if (remote) await remote.authorizeSession(req.sessionId);
     const voiceOrigin = parseVoiceOrigin(req.voiceOrigin);
     // A steering input belongs to the turn it names: it is refused once that
     // turn was cancelled, has started finalizing, or no longer owns the session.
@@ -192,6 +195,7 @@ export function registerAgentIpc({
     };
     // Revalidate inside the runtime after all file/host IO. A stale target must
     // never turn into a normal prompt or alter the next turn's configuration.
+    assertRemoteTurnAdmission(remote);
     return sidecar.call<{ accepted: boolean; turnId: string }>("agent.steer", {
       sessionId: req.sessionId, expectedTurnId: req.expectedTurnId, message,
       content: appendPromptFallbackPaths(steerContent, prepared),
@@ -217,6 +221,8 @@ export function registerAgentIpc({
   handle(IPC.invoke.agentPrompt, async (req: AgentPromptRequest) => {
     // Set only on an in-process request built by the Agent Host bridge for a
     // Host-started mode run turn; a renderer or plugin request never has it.
+    const remote = remoteTurnAdmissionFor(req);
+    assertRemoteTurnAdmission(remote);
     const modeOrigin = modeContinuationOrigin(req);
     const background = backgroundContinuationOrigin(req);
     const sessionMessageId = sessionMessageIdForPrompt(req);
@@ -405,6 +411,8 @@ export function registerAgentIpc({
     );
     sidecar.setProjectInstructionRoot(req.sessionId, launch.workspaceRoot ?? launch.projectPath);
 
+    if (remote) await remote.authorizeSession(req.sessionId);
+    assertRemoteTurnAdmission(remote);
     // beginTurn atomically claims the stable queue key and freezes its surviving receipts.
     const turn = await host.call<TurnClaim>("session.beginTurn", {
       sessionId: req.sessionId,
@@ -417,11 +425,13 @@ export function registerAgentIpc({
     if (!durableTurnId) {
       throw new Error("session.beginTurn returned no turn");
     }
+    getAgentHostBridge()?.agentHost?.noteRuntimeTurnOrigin?.(req.sessionId, durableTurnId, promptPrincipalFor(req), permissionCeiling);
     activeTurns.set(req.sessionId, durableTurnId);
     recordTurnStart(req.sessionId, durableTurnId);
     activeTurnUsages.delete(req.sessionId);
     let sessionMessage: TurnClaim["sessionMessage"];
     try {
+      assertRemoteTurnAdmission(remote);
       assertTurnCeilingRecorded(permissionCeiling, turn, sessionMessageId !== undefined);
       sessionMessage = resolveSessionMessageInput(req.sessionId, sessionMessageId, turn);
     } catch (error) {
@@ -670,6 +680,7 @@ export function registerAgentIpc({
         emitAgentEvent({ sessionId: req.sessionId, turnId: durableTurnId, ts: Date.now(), event: { type: "message_end", message: completion } });
         if (getHost() !== host || getSidecar() !== sidecar || !isTurnDispatchable(req.sessionId, durableTurnId)) throw new Error("Background continuation dispatch expired");
       }
+      assertRemoteTurnAdmission(remote);
       result = await sidecar.call<{ accepted: boolean; turnId: string }>(
         "agent.prompt",
         {

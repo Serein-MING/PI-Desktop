@@ -1,6 +1,6 @@
 {
   "name": "@pi-desktop/desktop",
-  "version": "0.25.0-beta.2",
+  "version": "0.25.0-beta.3",
   "desktopName": "pi-desktop.desktop",
   "private": true,
   "description": "PI-Desktop Electron application",
@@ -28,7 +28,7 @@
     "clean": "node -e \"fs.rmSync('out',{recursive:true,force:true});fs.rmSync('dist',{recursive:true,force:true})\"",
     "build:host-release": "node ../../scripts/prepare-desktop-host.mjs",
     "bundle:runtime": "pnpm -C ../../packages/agent-runtime bundle",
-    "pack": "pnpm run build:deps && pnpm run build:host-release && pnpm run bundle:runtime && electron-vite build && electron-builder --dir",
+    "pack": "pnpm run build:deps && pnpm run build:host-release && node ../../scripts/prepare-iagent-bridge.mjs && pnpm run bundle:runtime && electron-vite build && electron-builder --dir",
     "dist": "pnpm run build:deps && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs",
     "dist:mac": "pnpm run build:deps && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs mac",
     "dist:win": "pnpm run build:deps && pnpm run bundle:runtime && electron-vite build && node ../../scripts/build-desktop-release.mjs win",
@@ -92,6 +92,8 @@
     "directories": {
       "output": "release"
     },
+    "afterPack": "./build/iagent-bridge-after-pack.mjs",
+    "afterSign": "./build/iagent-bridge-after-sign.mjs",
     "artifactBuildCompleted": "./build/compress-macos-dmg.mjs",
     "publish": [
       {
@@ -134,6 +136,10 @@
     ],
     "extraResources": [
       {
+        "from": "../../target/iagent-bridge",
+        "to": "iagent-bridge"
+      },
+      {
         "from": "build/icon.png",
         "to": "tray-icon.png"
       },
@@ -168,6 +174,7 @@
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "hardenedRuntime": true,
+      "signIgnore": ["[/]Resources[/]iagent-bridge[/]darwin-(arm64|amd64)[/]iagent-bridge-darwin-(arm64|amd64)$"],
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
@@ -216,6 +223,7 @@
     },
     "win": {
       "executableName": "PI-Desktop",
+      "signExts": ["!iagent-bridge-windows-amd64.exe", "!iagent-bridge-windows-arm64.exe", "!iagent-bridge-windows-386.exe"],
       "target": [
         {
           "target": "nsis",

@@ -9,6 +9,10 @@ import {
 import type { WindowLifecycleState } from "./window";
 import { createLifecycleDialogBroker } from "./lifecycle-dialog";
 
+export function shouldKeepRemoteInTray(platform: NodeJS.Platform, remoteEnabled: boolean) {
+  return remoteEnabled && (platform === "win32" || platform === "linux");
+}
+
 export type CloseBehaviorDependencies = {
   state: WindowLifecycleState;
   dataDir: string;

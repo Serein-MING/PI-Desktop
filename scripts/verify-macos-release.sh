@@ -68,6 +68,11 @@ else
   exit 1
 fi
 
+if [[ -d "$APP/Contents/Resources/iagent-bridge" ]]; then
+  echo "==> Verifying iAgent bridge architecture, signature, and SHA-256"
+  node "$SCRIPT_DIR/../apps/desktop/build/iagent-bridge-after-sign.mjs" "$APP" "$APPLE_TEAM_ID"
+fi
+
 echo "==> Assessing Gatekeeper notarization: $APP"
 ASSESSMENT="$(spctl --assess --type execute --verbose=4 "$APP" 2>&1)"
 printf '%s\n' "$ASSESSMENT"

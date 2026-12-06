@@ -18,6 +18,10 @@ export function registerSidebarPreferencesIpc({ registrar, dataDir }: {
   // LAN WebUI organization edits not yet applied by the renderer are kept on
   // top of every renderer snapshot, so a stale write cannot undo them.
   const organization = getLanOrganization(dataDir);
+  registrar.handleWithEvent(IPC.invoke.sidebarPreferencesAck, async (event, sequence: unknown) => {
+    assertSender(event);
+    if (typeof sequence === "number" && Number.isSafeInteger(sequence) && sequence > 0) organization.ack(sequence);
+  });
   registrar.handleWithEvent(IPC.invoke.sidebarPreferencesGet, async event => {
     assertSender(event);
     return organization.overlay(readSidebarBackup(dataDir));

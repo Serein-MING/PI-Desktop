@@ -1528,6 +1528,15 @@ pub fn create_session_with_mode_snapshot(
     options: SessionCreateOptions,
     mode_snapshot: Option<&Value>,
 ) -> Result<SessionSummary> {
+    create_session_with_mode_snapshot_id(db, options, mode_snapshot, Uuid::new_v4())
+}
+
+pub fn create_session_with_mode_snapshot_id(
+    db: &Database,
+    options: SessionCreateOptions,
+    mode_snapshot: Option<&Value>,
+    id: Uuid,
+) -> Result<SessionSummary> {
     let SessionCreateOptions {
         title,
         mode,
@@ -1539,7 +1548,7 @@ pub fn create_session_with_mode_snapshot(
         fast_mode,
     } = options;
     let now = now_ms();
-    let id = Uuid::new_v4().to_string();
+    let id = id.to_string();
     let title = title.unwrap_or_else(|| "New task".into());
     let title_source = if is_default_title(&title) {
         TITLE_SOURCE_DEFAULT

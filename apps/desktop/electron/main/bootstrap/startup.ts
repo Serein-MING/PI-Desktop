@@ -104,6 +104,7 @@ export type StartupDependencies = {
   prewarmPluginLauncher: () => void;
   prewarmBuiltinViews: () => void;
   registerIpc: () => IpcInvoker;
+  startIagentRemote?: (invoke: IpcInvoker) => void;
   bootBackends: () => Promise<void>;
   planUiProbe: { install: () => void };
   applyApplicationMenuSettings: (settings?: {
@@ -337,7 +338,15 @@ export function registerApplicationStartup(deps: StartupDependencies): void {
     if (!bootError && state.agentHostBridge) {
       // Restore the persisted turn queue now that host-core answers. Restored
       // entries stay held until a controller attaches (D375).
-      state.agentHostBridge.agentHost.start().catch((error) => {
+      const agentHost = state.agentHostBridge.agentHost;
+      void agentHost.start().then(async () => {
+        if (deps.startIagentRemote) {
+          // A previous process's remote queue cannot start after a crash
+          // until a new generation explicitly admits the binding.
+          await agentHost.cancelIagentQueue();
+          deps.startIagentRemote(invokeIpc);
+        }
+      }).catch((error) => {
         logger.app("runtime", "warn", "agent host queue restore failed", {
           data: String(error),
         });

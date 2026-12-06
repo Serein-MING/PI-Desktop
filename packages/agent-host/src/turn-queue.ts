@@ -102,6 +102,10 @@ export class TurnQueue {
     return [...(this.bySession.get(sessionId) ?? [])];
   }
 
+  sessionIds(): string[] {
+    return [...this.bySession.keys()];
+  }
+
   size(sessionId: string): number {
     return this.bySession.get(sessionId)?.length ?? 0;
   }

@@ -1,3 +1,4 @@
+import { remoteSessionMutationFor } from "../iagent/remote/session-mutation";
 import { shell } from "electron";
 import type { ModeCatalogService } from "../runtime/mode-catalog";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -264,9 +265,12 @@ export function registerSessionIpc({
     const mode = input.mode ?? "agent";
     const modeSnapshot = await modeCatalog.snapshotFor(mode);
     const { providers, defaults } = await sessionCapabilityContext();
+    const remote = remoteSessionMutationFor(input);
+    remote?.assertCurrent();
+    const { idempotentId: _untrustedId, ...parameters } = input;
     const res = await currentHost.call<{ session?: (RuntimeSession & { id?: string }) | null }>(
       "session.create",
-      { ...input, mode, modeSnapshot },
+      { ...parameters, mode, modeSnapshot, ...(remote?.idempotentId ? { idempotentId: remote.idempotentId } : {}) },
     );
     logger.app("session", "info", "session created", { sessionId: res.session?.id });
     if (!res.session) return res;
@@ -436,7 +440,7 @@ export function registerSessionIpc({
     }
     return { ...result, session: enrichSession(result.session, providers, defaults) };
   });
-  handle(IPC.invoke.sessionDelete, async (id: string) => {
+  handle(IPC.invoke.sessionDelete, async (id: string, authority?: object) => {
     if (id.startsWith("native-pi:")) {
       throw Object.assign(new Error("Native Pi sessions cannot be deleted from PI-Desktop"), {
         errorCode: ErrorCodes.INVALID_ARGUMENT,
@@ -455,6 +459,7 @@ export function registerSessionIpc({
           errorCode: ErrorCodes.AGENT_BUSY,
         });
       }
+      remoteSessionMutationFor(authority)?.assertCurrent();
       const res = await host.call("session.delete", { id });
       await persistenceOutbox.dropSession(id);
       forgetTranscriptRewriteHistory(id);
@@ -475,13 +480,14 @@ export function registerSessionIpc({
       releaseSessionOperation();
     }
   });
-  handle(IPC.invoke.sessionRename, async (id: string, title: string) => {
+  handle(IPC.invoke.sessionRename, async (id: string, title: string, authority?: object) => {
     if (id.startsWith("native-pi:")) {
       throw Object.assign(new Error("Native Pi session rename is not supported"), {
         errorCode: ErrorCodes.INVALID_ARGUMENT,
       });
     }
     if (!host) throw new Error("host unavailable");
+    remoteSessionMutationFor(authority)?.assertCurrent();
     return host.call("session.rename", { id, title });
   });
   handle(IPC.invoke.sessionDeriveTitle, async (id: string, title: string) => {

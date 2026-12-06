@@ -43,3 +43,20 @@ export type IagentLoginResult =
   | { requiresTwoFactor: false; status: IagentStatus };
 
 export type IagentUpdate = { status: IagentStatus; catalogChanged: boolean };
+
+export type IagentRemoteStatus = {
+  enabled: boolean;
+  allowRemoteDesktopApprovals: boolean;
+  state: "disabled" | "connecting" | "ready" | "reconnecting" | "error" | "revoked";
+  deviceName: string;
+  deviceId?: string;
+  peers?: number;
+  cleanupPending?: boolean;
+};
+
+export type IagentRemoteUpdate = { ownerId: number; status: IagentRemoteStatus };
+
+export type IagentRemoteAction =
+  | { ownerId: number; kind: "enable"; enabled: boolean }
+  | { ownerId: number; kind: "desktop-approvals"; allowed: boolean }
+  | { ownerId: number; kind: "retry" | "disconnect" };

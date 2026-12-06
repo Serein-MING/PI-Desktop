@@ -54,6 +54,7 @@ export function createLanOrganization(options: {
     } catch {
       return null; // A damaged backup is never replaced from here.
     }
+    if (value === null) return { openProjectPaths: [], sessionView: {}, projectMeta: {}, sessionMeta: {} };
     if (!isRecord(value) || !isRecord(value.projectMeta) || !isRecord(value.sessionMeta)) return null;
     return structuredClone(value) as SidebarRecord;
   };

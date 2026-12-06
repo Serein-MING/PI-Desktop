@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import process from "node:process";
+import { readFile } from "node:fs/promises";
+import { prepareIagentBridge } from "./prepare-iagent-bridge.mjs";
 import { prepareDesktopHost } from "./prepare-desktop-host.mjs";
 
 const targets = { win32: "win", darwin: "mac", linux: "linux" };
@@ -50,6 +52,13 @@ function runBuilder(builderArgs) {
 }
 
 prepareDesktopHost(target === "win", macArch);
+const pkg = JSON.parse(await readFile(new URL("../apps/desktop/package.json", import.meta.url), "utf8"));
+const bridgeArch = target === "mac" ? macArch : args.find((arg) => ["--arm64", "--x64"].includes(arg))?.slice(2) ?? process.arch;
+await prepareIagentBridge({
+  tag: `v${pkg.version}`,
+  sourceTag: process.env.PI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG || undefined,
+  arch: bridgeArch,
+});
 
 const builderTargets = {
   win: ["--win", "nsis", "--x64", "--ia32"],

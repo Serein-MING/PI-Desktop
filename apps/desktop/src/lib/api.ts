@@ -1,5 +1,5 @@
 import type { LanAdminAction, LanAdminView, LanCatalogChangedEvent, ReviewContextLines, ReviewContextResult, ReviewTurnsPage, ReviewChangesPage } from "@pi-desktop/shared";
-import type { IagentImageSelection, IagentLoginResult, IagentStatus, IagentUpdate } from "@pi-desktop/shared";
+import type { IagentImageSelection, IagentLoginResult, IagentRemoteAction, IagentRemoteStatus, IagentRemoteUpdate, IagentStatus, IagentUpdate } from "@pi-desktop/shared";
 type ClipboardDirectoryPaste = {
   items: Array<{ kind: "directory"; path: string; name: string } | { kind: "file"; name: string }>;
   token: string | null;
@@ -1000,6 +1000,13 @@ export const api = {
     invoke<{ ok: boolean }>(IPC.invoke.providersReorder, input),
   listProviders: () =>
     invoke<{ providers: ProviderPublic[] }>(IPC.invoke.providersList),
+  ackSidebarPreferences: (sequence: number) => invoke<void>(IPC.invoke.sidebarPreferencesAck, sequence),
+  iagentRemoteStatus: () => invoke<IagentRemoteUpdate | null>(IPC.invoke.iagentRemoteStatus),
+  iagentRemoteAction: (action: IagentRemoteAction) => invoke<IagentRemoteStatus>(IPC.invoke.iagentRemoteAction, action),
+  onIagentRemoteChanged: (listener: (event: IagentRemoteUpdate) => void) => {
+    if (!window.piDesktop) return () => {};
+    return window.piDesktop.on(IPC.event.iagentRemoteChanged, (payload) => listener(payload as IagentRemoteUpdate));
+  },
   iagentStatus: () => invoke<IagentStatus>(IPC.invoke.iagentStatus),
   iagentLogin: (email: string, password: string) =>
     invoke<IagentLoginResult>(IPC.invoke.iagentLogin, { email, password }),

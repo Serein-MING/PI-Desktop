@@ -42,6 +42,8 @@ import { ApprovalBroker, type ApprovalPort } from "./approvals.js";
 import { racpError } from "./errors.js";
 import { EventHub, type SubscribeParams, type SubscribeResult, type SubscriptionSink } from "./event-log.js";
 import {
+  IAGENT_REMOTE_PRINCIPAL,
+  IAGENT_REMOTE_SUBJECT_PREFIX,
   TRUSTED_MODE_ORIGIN,
   TRUSTED_BACKGROUND_CONTINUATION,
   type TrustedBackgroundContinuation,
@@ -200,6 +202,7 @@ export class AgentHost {
   private readonly draining = new Set<string>();
   /** A pass that arrived while one was running: the queue must be looked at again. */
   private readonly drainPending = new Set<string>();
+  private iagentBinding?: Principal;
   private readonly admissions = new Map<string, Promise<void>>();
 
   constructor(options: AgentHostOptions) {
@@ -485,6 +488,7 @@ export class AgentHost {
     onQueued?: () => Promise<void>,
   ): Promise<StartTurnResult> {
     const summary = await this.requireSession(params.sessionId);
+    this.assertIagentBinding(principal);
     if (
       params.expectedWorkspaceIdentity !== undefined &&
       summary.workspaceIdentity !== params.expectedWorkspaceIdentity
@@ -553,6 +557,10 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
+      if (principal[IAGENT_REMOTE_PRINCIPAL] && this.liveIagentBinding(principal.subject) !== principal) {
+        await this.cancelQueued(state, turn);
+        throw racpError("FORBIDDEN", "the iAgent binding is closed");
+      }
       this.emit(state, "turn.queued", { turn: this.toRacpTurn(state, turn) }, { turnId: turn.id });
       this.notifyQueue(state.id);
       // Only a newly durable entry triggers acceptance side effects, never a retry.
@@ -580,8 +588,10 @@ export class AgentHost {
       turn.permissionCeiling = permissionCeiling;
       turn.idempotencyKey = idempotencyKey;
       turn.principalSubject = principal.subject;
-      state.activeTurnId = turn.id;
-      state.status = "running";
+      if (!isTerminal(turn.status)) {
+        state.activeTurnId = turn.id;
+        state.status = "running";
+      }
     }
     if (idempotencyKey) this.rememberIdempotency(`${principal.subject}|${idempotencyKey}`, {
       turnId: turn.id,
@@ -750,6 +760,81 @@ export class AgentHost {
   activeRuntimeTurnId(sessionId: string, subject?: string): string | undefined {
     const turn = findActiveTurn(this.states.get(sessionId));
     return turn && (subject === undefined || turn.principalSubject === subject) ? turn.runtimeTurnId ?? turn.id : undefined;
+  }
+
+  /** Main attributes the durable turn before any provider or approval events can arrive. */
+  noteRuntimeTurnOrigin(sessionId: string, runtimeTurnId: string, principal: Principal, ceiling?: RacpPermissionMode): void {
+    const state = this.state(sessionId);
+    const starting = this.startingQueuedTurns.get(sessionId);
+    const id = starting?.principalSubject === principal.subject
+      ? this.resolveTurnId(state, runtimeTurnId)
+      : this.runtimeAliases.get(runtimeTurnId) ?? runtimeTurnId;
+    const turn = this.ensureTurn(state, id);
+    turn.principalSubject = principal.subject;
+    turn.permissionCeiling = ceiling;
+  }
+
+  /** A binding can be removed synchronously while shutdown drains its work. */
+  setIagentBinding(principal: Principal | undefined): void {
+    this.iagentBinding = principal;
+  }
+
+  private liveIagentBinding(subject: string): Principal | undefined {
+    const binding = this.iagentBinding;
+    return binding?.subject === subject && binding[IAGENT_REMOTE_PRINCIPAL]?.isCurrent() ? binding : undefined;
+  }
+
+  private assertIagentBinding(principal: Principal): void {
+    if (principal.subject.startsWith(IAGENT_REMOTE_SUBJECT_PREFIX) && this.liveIagentBinding(principal.subject) !== principal) {
+      throw racpError("FORBIDDEN", "the iAgent binding is closed");
+    }
+  }
+
+  async cancelIagentQueue(subject?: string): Promise<void> {
+    const belongsToBinding = (record: QueuedTurnRecord) => record.principalSubject.startsWith(IAGENT_REMOTE_SUBJECT_PREFIX)
+      && (subject === undefined || record.principalSubject === subject);
+    const sessions = this.queue.sessionIds().filter((id) => this.queue.list(id).some(belongsToBinding));
+    await Promise.all(sessions.map((sessionId) => this.withAdmission(sessionId, async () => {
+      const state = this.state(sessionId);
+      for (const record of this.queue.list(sessionId).filter(belongsToBinding)) {
+        await this.cancelQueued(state, this.ensureTurn(state, record.id));
+      }
+    })));
+  }
+
+  hasActiveIagentTurns(principal: Principal): boolean {
+    return [...this.states.values()].some((state) => findActiveTurn(state)?.principalSubject === principal.subject);
+  }
+
+  iagentApprovalAccess(
+    sessionId: string, turnId: string | undefined, principal: Principal, allowDesktop: boolean,
+  ): "allowed" | "stale" | "forbidden" {
+    if (this.liveIagentBinding(principal.subject) !== principal) return "forbidden";
+    const turn = findActiveTurn(this.states.get(sessionId));
+    if (!turn || !turnId || (turn.id !== turnId && turn.runtimeTurnId !== turnId)) return "stale";
+    const subject = turn.principalSubject ?? "desktop";
+    return subject === principal.subject || (subject === "desktop" && allowDesktop) ? "allowed" : "forbidden";
+  }
+
+  async steerIagentTurn(principal: Principal, input: {
+    sessionId: string; expectedTurnId: string; text: string; userMessageId?: string; attachments?: AgentPromptAttachment[];
+  }): Promise<{ accepted: boolean }> {
+    this.requireRole(principal, "turn/start");
+    return this.withAdmission(input.sessionId, async () => {
+      this.assertIagentBinding(principal);
+      const turn = findActiveTurn(this.states.get(input.sessionId));
+      if (!turn || (turn.runtimeTurnId ?? turn.id) !== input.expectedTurnId) {
+        throw racpError("NOT_FOUND", "the target turn has ended");
+      }
+      if (turn.principalSubject !== principal.subject || turn.permissionCeiling !== "ask") {
+        throw racpError("FORBIDDEN", "the target turn does not have a compatible iAgent binding and permission ceiling");
+      }
+      if (!this.runtime.steer) throw racpError("CAPABILITY_UNAVAILABLE", "the runtime cannot steer turns");
+      return this.runtime.steer({
+        sessionId: input.sessionId, turnId: input.expectedTurnId, content: input.text,
+        userMessageId: input.userMessageId, attachments: input.attachments, principal,
+      });
+    });
   }
 
   /**
@@ -1007,6 +1092,12 @@ export class AgentHost {
         if (!record) return;
         const turn = this.ensureTurn(state, record.id);
         turn.principalSubject = record.principalSubject;
+        const iagent = record.principalSubject.startsWith(IAGENT_REMOTE_SUBJECT_PREFIX);
+        const principal = iagent ? this.liveIagentBinding(record.principalSubject) : { subject: record.principalSubject, roles: ["controller" as const] };
+        if (!principal) {
+          await this.cancelQueued(state, turn);
+          continue;
+        }
         this.startingQueuedTurns.set(sessionId, turn);
         try {
           const started = await this.runtime.prompt({
@@ -1020,7 +1111,7 @@ export class AgentHost {
             effectivePermissionMode: record.effectivePermissionMode,
             ...(record.permissionCeiling ? { permissionCeiling: record.permissionCeiling } : {}),
             ...(record.idempotencyKey ? { idempotencyKey: record.idempotencyKey } : {}),
-            principal: { subject: record.principalSubject, roles: ["controller"] },
+            principal,
           });
           turn.runtimeTurnId = started.turnId;
           turn.permissionCeiling = record.permissionCeiling;
@@ -1088,7 +1179,8 @@ export class AgentHost {
         const record = this.queue.peek(state.id);
         // Receipt ledger inputs are immutable until their atomic Host claim;
         // never steer a preview into a turn that may still own a previous value.
-        if (!record || record.priority === undefined || record.startGoal || record.sessionMessageId) return undefined;
+        if (!record || record.priority === undefined || record.startGoal || record.sessionMessageId ||
+            record.principalSubject.startsWith(IAGENT_REMOTE_SUBJECT_PREFIX)) return undefined;
         if (this.activeRuntimeTurnId(state.id) !== runtimeTurnId) return undefined;
         const active = state.turns.get(state.activeTurnId!);
         const externalDesktopTurn = active?.principalSubject === undefined && active?.runtimeTurnId === undefined;

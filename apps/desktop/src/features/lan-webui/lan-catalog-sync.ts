@@ -46,7 +46,7 @@ export function subscribeLanCatalogSync(): () => void {
       }
     }
     // The sidebar writes above are ordered before this acknowledgement.
-    void api.lanWebUiAdmin({ kind: "ack", seq: event.seq }).catch(() => undefined);
+    void api.ackSidebarPreferences(event.seq).catch(() => undefined);
     void useAppStore.getState().refreshSessions().catch(() => undefined);
   });
   const offApprovals = api.onSessionsChanged(({ reason, sessionId }) => {

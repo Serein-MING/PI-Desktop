@@ -116,7 +116,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(
     updaterSource,
     /allowPrerelease = false/,
-    "prerelease installs must still track the stable GitHub latest release",
+    "prerelease installs must still track the latest stable release",
   );
   assert.match(updaterSource, /quitAndInstall/);
   assert.match(
@@ -141,7 +141,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(updaterSource, /autoUpdater\.on\("error"/);
   assert.match(
     updaterSource,
-    /github\.com\/\$\{GITHUB_REPO\}\/releases\/latest/,
+    /RELEASES_URL = CNB_RELEASES_PAGE \+ "\/latest"/,
     "releases fallback URL",
   );
   assert.match(
@@ -162,7 +162,7 @@ test("updater gates delivery mode by platform and delivery policy", () => {
   assert.match(
     updaterSource,
     /AUTO_CHECK_TIMEOUT_MS = 8_000/,
-    "auto GitHub checks must not wait for Chromium's ~60s socket timeout",
+    "background checks must have an eight-second wait budget",
   );
   assert.match(updaterSource, /raceWithTimeout/);
   assert.match(updaterSource, /UPDATE_CHECK_TIMEOUT/);
@@ -253,7 +253,7 @@ test("check-for-updates is reachable from the application menu", () => {
   }
 });
 
-test("packaging exposes only the desktop installers in GitHub Releases", async () => {
+test("packaging publishes the desktop installers and staged companion assets", async () => {
   const pkg = JSON.parse(pkgSource);
   assert.ok(pkg.dependencies["electron-updater"], "electron-updater dependency");
   assert.equal(pkg.build.publish[0].provider, "github");
@@ -333,7 +333,7 @@ test("packaging exposes only the desktop installers in GitHub Releases", async (
     "Windows must launch the pnpm.cmd shim through a shell",
   );
   assert.match(releaseWorkflowSource, /body_path: desktop-release-notes\.md/);
-  assert.match(releaseWorkflowSource, /files: \|\n\s+dist\/PI-Desktop-Setup-\*\.exe\n\s+dist\/PI-Desktop-\*-arm64\.dmg\n\s+dist\/PI-Desktop-\*-x64\.dmg\n\s+body_path:/);
+  assert.match(releaseWorkflowSource, /files: dist\/\*\n\s+body_path:/);
 });
 
 test("shared shipped-locale changelog is the in-app notes source of truth", () => {

@@ -2001,6 +2001,66 @@ fn parse_capability_target(
         .map_err(|error| capability_err(error.to_string()))
 }
 
+#[cfg(windows)]
+fn native_architecture() -> &'static str {
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        System::{
+            LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            SystemInformation::{
+                GetNativeSystemInfo, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64,
+                IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386, PROCESSOR_ARCHITECTURE_AMD64,
+                PROCESSOR_ARCHITECTURE_ARM64, PROCESSOR_ARCHITECTURE_INTEL, SYSTEM_INFO,
+            },
+            Threading::GetCurrentProcess,
+        },
+    };
+
+    type IsWow64Process2 = unsafe extern "system" fn(
+        HANDLE,
+        *mut IMAGE_FILE_MACHINE,
+        *mut IMAGE_FILE_MACHINE,
+    ) -> windows_sys::core::BOOL;
+    let kernel32: Vec<u16> = "kernel32.dll".encode_utf16().chain([0]).collect();
+    // Look up the entry point dynamically so older Windows still starts Host.
+    unsafe {
+        let module = GetModuleHandleW(kernel32.as_ptr());
+        if !module.is_null() {
+            if let Some(address) = GetProcAddress(module, c"IsWow64Process2".as_ptr().cast()) {
+                let query: IsWow64Process2 = std::mem::transmute(address);
+                let (mut process, mut native) = (0, 0);
+                if query(GetCurrentProcess(), &mut process, &mut native) != 0 {
+                    return match native {
+                        IMAGE_FILE_MACHINE_ARM64 => "arm64",
+                        IMAGE_FILE_MACHINE_AMD64 => "x64",
+                        IMAGE_FILE_MACHINE_I386 => "ia32",
+                        _ => "unsupported",
+                    };
+                }
+            }
+        }
+
+        let mut info = SYSTEM_INFO::default();
+        GetNativeSystemInfo(&mut info);
+        match info.Anonymous.Anonymous.wProcessorArchitecture {
+            PROCESSOR_ARCHITECTURE_ARM64 => "arm64",
+            PROCESSOR_ARCHITECTURE_AMD64 => "x64",
+            PROCESSOR_ARCHITECTURE_INTEL => "ia32",
+            _ => "unsupported",
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn native_architecture() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        "x86" => "ia32",
+        _ => "unsupported",
+    }
+}
+
 async fn handle_request(
     state: Arc<Mutex<AppState>>,
     method: &str,
@@ -2044,6 +2104,7 @@ async fn handle_request(
     }
 
     match method {
+        "host.nativeArchitecture" => Ok(json!({ "arch": native_architecture() })),
         "visualizations.readFragment" => gen_ui::read_fragment(state, params).await,
         "tools.remoteComplete" | "tools.workspaceExecute" | "tools.workspaceAbort" => {
             remote_tools::handle(state, method, params, tx).await
@@ -2876,16 +2937,51 @@ async fn handle_request(
                 worktree_rpc::ensure_local_project(&st.db, project)?;
             }
             // A child started during a ceiling-bound parent turn starts no broader.
-            let permission_mode = if let Some(parent_id) = permission_parent {
+            let permission_mode = if let Some(parent_id) = permission_parent.as_deref() {
                 Some(
-                    turn_permissions::inherited_mode(&st.db, &parent_id)
+                    turn_permissions::inherited_mode(&st.db, parent_id)
                         .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
                         .ok_or_else(|| rpc_err(1007, "parent session not found", "NOT_FOUND"))?,
                 )
             } else {
                 None
             };
-            let session = sessions::create_session_with_mode_snapshot(
+            let idempotent_id = params
+                .get("idempotentId")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                        .ok_or_else(|| {
+                            rpc_err(1002, "invalid session creation ID", "INVALID_PARAMS")
+                        })
+                })
+                .transpose()?;
+            if let Some(id) = idempotent_id {
+                if isolated || permission_parent.is_some() {
+                    return Err(rpc_err(
+                        1002,
+                        "unsupported idempotent session creation",
+                        "INVALID_PARAMS",
+                    ));
+                }
+                if let Some(session) = sessions::session_summary(&st.db, &id.to_string())
+                    .map_err(|e| rpc_err(1000, e.to_string(), "INTERNAL"))?
+                {
+                    if session.project_path.as_deref()
+                        != params.get("projectPath").and_then(Value::as_str)
+                        || session.mode != "agent"
+                    {
+                        return Err(rpc_err(
+                            1005,
+                            "session creation conflicts with an existing session",
+                            "CONFLICT",
+                        ));
+                    }
+                    return Ok(json!({ "session": remote_tools::session_value(&st.db, session)? }));
+                }
+            }
+            let session = sessions::create_session_with_mode_snapshot_id(
                 &st.db,
                 sessions::SessionCreateOptions {
                     title: params
@@ -2913,6 +3009,7 @@ async fn handle_request(
                     fast_mode,
                 },
                 params.get("modeSnapshot"),
+                idempotent_id.unwrap_or_else(uuid::Uuid::new_v4),
             )
             .map_err(modes_rpc::error)?;
             let Some(project) = isolated_project else {

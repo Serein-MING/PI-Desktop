@@ -1,5 +1,5 @@
 import {
-  ErrorCodes, IAGENT_ORIGIN, type IagentImageSelection, type IagentLoginResult, type IagentStatus, type IagentUpdate,
+  ErrorCodes, IAGENT_ORIGIN, type IagentImageSelection, type IagentLoginResult, type IagentRemoteAction, type IagentStatus, type IagentUpdate,
 } from "@pi-desktop/shared";
 import { modelInfoFromModelsDev, type ModelsDevCatalog } from "../models-dev-catalog.ts";
 import { IagentAccount, type IagentHostCall, type IagentSession } from "./account.ts";
@@ -7,6 +7,7 @@ import {
   type IagentCatalog, type IagentGroup, type IagentImageModel, isIagentProvider, parseIagentCatalog, parseIagentGroups, projectIagentCatalog,
 } from "./catalog.ts";
 import { indexIagentPrices, type IagentPrices } from "./pricing.ts";
+import type { IagentRemoteSupervisor } from "./remote/supervisor.ts";
 import { createIagentWorkspaceKeys } from "./workspace-keys.ts";
 
 const refreshInterval = 60_000;
@@ -69,11 +70,16 @@ export function createIagentIntegration(options: {
   fetchImpl?: typeof fetch;
   now?: () => number;
   onChange?: (update: IagentUpdate) => void;
+  createRemote?: (account: IagentAccount) => IagentRemoteSupervisor;
   onBackgroundError?: (area: "metadata" | "pricing") => void;
   modelsDevCatalog?: Pick<ModelsDevCatalog, "ensureLoaded" | "findModel" | "refresh">;
 }) {
   const now = options.now ?? nowDefault;
-  const account = new IagentAccount(options);
+  const account: IagentAccount = new IagentAccount({
+    ...options,
+    onInvalidate: (session): Promise<void> | undefined => remote?.invalidateAccount(session),
+  });
+  const remote: IagentRemoteSupervisor | undefined = options.createRemote?.(account);
   const keys = createIagentWorkspaceKeys(account, options.call, now);
   let snapshot: Snapshot | undefined;
   let pending: { session: IagentSession; promise: Promise<void> } | undefined;
@@ -99,6 +105,7 @@ export function createIagentIntegration(options: {
   }
 
   function publish(session: IagentSession | undefined, onlyIfChanged = false) {
+    remote?.observeAccount(session);
     const projection = snapshot?.session === session && !session?.expired ? snapshot?.projection : undefined;
     const updated = JSON.stringify(projection?.providers.map(({ id, name, models, apiStyle, iagentRate }) => ({
       id, name, models, apiStyle, iagentRate, choices: projection.models.get(id),
@@ -215,6 +222,28 @@ export function createIagentIntegration(options: {
   }
 
   return {
+    remote,
+    async remoteStatus() {
+      const session = await account.session();
+      if (!remote || !session || session.expired) return null;
+      return { ownerId: session.user.id, status: remote.status(session.user.id) };
+    },
+    async remoteAction(action: IagentRemoteAction | undefined) {
+      const session = await account.session();
+      if (!remote || !session || !action || action.ownerId !== session.user.id) throw new Error("iAgent account changed");
+      account.assertSession(session);
+      switch (action.kind) {
+        case "enable":
+          if (typeof action.enabled === "boolean") return remote.setEnabled(session, action.enabled);
+          break;
+        case "desktop-approvals":
+          if (typeof action.allowed === "boolean") return remote.setAllowDesktopApprovals(session, action.allowed);
+          break;
+        case "retry": return remote.retry(session);
+        case "disconnect": return remote.disconnect(session);
+      }
+      throw new Error("Invalid iAgent remote action");
+    },
     async status() { return publicStatus(await account.session()); },
     async reapplyMetadata() { reproject(await account.session()); },
     refresh,

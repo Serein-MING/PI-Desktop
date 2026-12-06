@@ -31,7 +31,7 @@ const {
 const { ManualUpdateReminderTracker } = reminders;
 const { persistUpdatePreference } = settingsPreference;
 
- test("installed builds keep automatic by default while portable and ZIP builds default to manual", () => {
+test("installed builds keep automatic by default while portable and ZIP builds default to manual", () => {
   assert.equal(resolveDefaultUpdatePreference("win32", true, {}, "installed"), "automatic");
   assert.equal(resolveDefaultUpdatePreference("win32", true, {}, "zip"), "manual");
   assert.equal(resolveDefaultUpdatePreference("win32", true, {}, "portable"), "manual");
@@ -71,6 +71,11 @@ test("manual update reminder is persisted once per version and stays visible onl
   const afterRestart = new ManualUpdateReminderTracker("0.15.9");
   assert.deepEqual(afterRestart.observe("0.15.9"), { show: false, persist: false });
   assert.deepEqual(afterRestart.observe("0.15.10"), { show: true, persist: true });
+  assert.deepEqual(afterRestart.observe("0.15.10"), { show: true, persist: false });
+
+  const settingsLoadedBeforeCnbCheck = new ManualUpdateReminderTracker();
+  settingsLoadedBeforeCnbCheck.hydrate("0.15.10");
+  assert.deepEqual(settingsLoadedBeforeCnbCheck.observe("0.15.10"), { show: false, persist: false });
 });
 
 test("Settings → Info saves only valid automatic/manual preferences", async () => {

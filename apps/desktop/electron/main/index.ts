@@ -93,7 +93,8 @@ import { registerApplicationStartup } from "./bootstrap/startup";
 import { prewarmBuiltinViews } from "./builtin-view-warmup";
 import { createLauncher } from "./bootstrap/launcher";
 import { createWorkPanelRuntime } from "./bootstrap/work-panel";
-import { createCloseBehaviorRuntime } from "./bootstrap/close-behavior";
+import { getLanOrganization } from "./lan-webui/organization";
+import { createCloseBehaviorRuntime, shouldKeepRemoteInTray } from "./bootstrap/close-behavior";
 import { registerShutdownHandlers } from "./bootstrap/shutdown";
 import { stripWinLongPrefix } from "./path-utils";
 
@@ -252,6 +253,7 @@ const inflightCheckpointer = new InflightCheckpointer(async (checkpoint) => {
 });
 
 const updater = new AppUpdaterController({
+  beforeInstall: async () => { await iagent.remote?.shutdownForInstallOrQuit(); },
   logger,
   send: sendToRenderer,
   currentVersion: APP_VERSION,
@@ -376,11 +378,22 @@ const {
   speech,
 } = pluginServices;
 
-const { iagent, managedProviders } = installIagentRuntime({
+const { iagent, startRemote, managedProviders } = installIagentRuntime({
   app,
   getHost,
   modelsDevCatalog,
+  dataDir,
+  getBridge: () => mainState.agentHostBridge,
+  getActiveTurns: () => activeTurns,
   onChange: (update) => sendToRenderer(IPC.event.iagentChanged, update),
+  onRemoteChange: (update) => sendToRenderer(IPC.event.iagentRemoteChanged, update),
+  onActiveRemoteTurns: (active) => applicationLifecycle?.applyRemoteTurnKeepAwake(active),
+  onRemoteSessionChanged: (sessionId, approval) => {
+    sendToRenderer(IPC.event.sessionsChanged, {
+      reason: approval ? "lan.webui.approval" : "iagent.remote", ...(sessionId ? { sessionId } : {}),
+    });
+  },
+  onRemoteError: (message) => logger.app("runtime", "warn", message),
   onRefreshError: (area) => logger.app("provider", "warn", `iAgent ${area} refresh failed`),
 });
 
@@ -551,6 +564,7 @@ applicationLifecycle = createApplicationLifecycle({
   safeOpenExternal,
   showPluginLauncher: showPluginLauncherForLifecycle,
   askCloseBehavior: askCloseBehaviorForLifecycle,
+  keepRemoteInTray: () => shouldKeepRemoteInTray(process.platform, iagent.remote?.isEnabled() === true),
   applyCloseBehavior: applyCloseBehaviorForLifecycle,
   browserHost,
   pluginViews,
@@ -997,6 +1011,7 @@ const localApps: LocalAppCatalog = {
 };
 
 function registerIpc() {
+  getLanOrganization(dataDir).setNotifier((event) => sendToRenderer(IPC.event.lanWebUiCatalogChanged, event));
   return registerIpcHandlers({
     modeServices,
     restartForStorage: () => {
@@ -1190,6 +1205,7 @@ registerApplicationStartup({
   prewarmPluginLauncher,
   prewarmBuiltinViews: () => prewarmBuiltinViews(plugins, pluginViews, id => pluginActiveInProject(id, currentWorkspacePath()), mainState),
   registerIpc,
+  startIagentRemote: startRemote,
   bootBackends,
   planUiProbe,
   applyApplicationMenuSettings,
@@ -1234,6 +1250,8 @@ registerShutdownHandlers({
   disposePowerSaveBlockers,
   liveCallService,
   disposeSystemProxyRelay,
+  keepRemoteInTray: () => shouldKeepRemoteInTray(process.platform, iagent.remote?.isEnabled() === true),
+  stopIagentRemote: () => iagent.remote?.shutdownForInstallOrQuit(),
 });
 
 registerApplicationActivation({
