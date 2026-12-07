@@ -135,12 +135,16 @@ export class IagentAccount {
     }
   }
 
-  catalog(force: boolean) {
-    return this.request<unknown>(`/site-api/models${force ? "?refresh=1" : ""}`, { envelope: false });
+  catalog(_force: boolean) {
+    // The self-hosted backend exposes the catalog through its public model
+    // plaza; there is no /site-api/models route.
+    return this.request<unknown>("/api/v1/model-plaza");
   }
 
-  publicChannels(force: boolean) {
-    return this.request<unknown>(`/site-api/channels${force ? "?refresh=1" : ""}`, { envelope: false });
+  publicChannels(_force: boolean) {
+    // Channel-level pricing is unavailable on the self-hosted backend; the
+    // plaza already carries effective per-model prices.
+    return Promise.resolve([]);
   }
 
   async authenticated<T>(session: IagentSession, path: string, body?: unknown, idempotencyKey?: string): Promise<T> {

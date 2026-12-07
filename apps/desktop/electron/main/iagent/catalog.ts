@@ -244,3 +244,27 @@ export function parseIagentCatalog(value: unknown): IagentCatalog {
   }
   return catalog;
 }
+
+/** Project the public model plaza (groups with nested models) into the catalog shape. */
+export function plazaToCatalog(value: unknown): IagentCatalog {
+  const data = value as { groups?: unknown } | null;
+  const groups = data && Array.isArray(data.groups) ? data.groups : [];
+  const models: IagentCatalogModel[] = [];
+  const groupOrder: number[] = [];
+  for (const entry of groups) {
+    const group = entry as { id?: unknown; platform?: unknown; models?: unknown } | null;
+    if (!group || !validId(group.id) || !Array.isArray(group.models)) continue;
+    groupOrder.push(group.id);
+    for (const item of group.models) {
+      const model = item as { name?: unknown; platform?: unknown } | null;
+      if (!model || typeof model.name !== "string" || !model.name.trim()) continue;
+      models.push({
+        id: model.name.trim(),
+        name: model.name.trim(),
+        group_id: group.id,
+        platform: typeof model.platform === "string" ? model.platform : undefined,
+      });
+    }
+  }
+  return { models, group_order: groupOrder, sort_rules: [], price_unit: undefined };
+}

@@ -110,13 +110,19 @@ export async function requestIagentImage({
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
     });
 
-  const config = await request("/site-api/image-config", readTimeout);
   let asyncEnabled = false;
-  if (config.ok) {
-    asyncEnabled = (await readPayload(config, 65_536)).async_enabled === true;
-  } else {
-    await config.body?.cancel();
-    if (config.status !== 404) throw statusError(config.status);
+  try {
+    const config = await request("/site-api/image-config", readTimeout);
+    if (config.ok) {
+      asyncEnabled = (await readPayload(config, 65_536)).async_enabled === true;
+    } else {
+      await config.body?.cancel();
+      if (config.status !== 404) throw statusError(config.status);
+    }
+  } catch {
+    // Self-hosted backends without the iAgent async config route fall back
+    // to synchronous image generation below.
+    asyncEnabled = false;
   }
 
   const post = async (path: string, timeout: number) => {

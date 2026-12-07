@@ -4,7 +4,7 @@ import {
 import { modelInfoFromModelsDev, type ModelsDevCatalog } from "../models-dev-catalog.ts";
 import { IagentAccount, type IagentHostCall, type IagentSession } from "./account.ts";
 import {
-  type IagentCatalog, type IagentGroup, type IagentImageModel, isIagentProvider, parseIagentCatalog, parseIagentGroups, projectIagentCatalog,
+  type IagentCatalog, type IagentGroup, type IagentImageModel, isIagentProvider, parseIagentGroups, plazaToCatalog, projectIagentCatalog,
 } from "./catalog.ts";
 import { iagentGroupRate, indexIagentPrices, type IagentPrices } from "./pricing.ts";
 import type { IagentRemoteSupervisor } from "./remote/supervisor.ts";
@@ -175,7 +175,7 @@ export function createIagentIntegration(options: {
     attemptedAt = now();
     const [membership, published] = await Promise.allSettled([
       account.authenticated<unknown>(session, "/api/v1/groups/available").then(parseIagentGroups),
-      account.catalog(force).then(parseIagentCatalog),
+      account.catalog(force).then(plazaToCatalog),
       options.modelsDevCatalog?.ensureLoaded(),
     ]);
     const current = await account.session();
