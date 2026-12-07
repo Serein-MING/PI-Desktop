@@ -16,7 +16,7 @@ export function registerApplicationActivation({
 }: ApplicationActivationDependencies): void {
   app.on("activate", restoreMainWindow);
 
-  // Launching PI-Desktop again is a request to see the app that is already
+  // Launching Raymond again is a request to see the app that is already
   // running, not to start another process. Electron hands that launch to the
   // lock holder, so the visible result matches the tray's Show action.
   app.on("second-instance", restoreMainWindow);

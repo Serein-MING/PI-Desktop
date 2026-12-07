@@ -82,7 +82,7 @@ async function until<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): 
     return await Promise.race([
       promise, abort.promise,
       new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("iAgent bridge operation timed out")), ms);
+        timer = setTimeout(() => reject(new Error("Raymond bridge operation timed out")), ms);
       }),
     ]);
   } finally {
@@ -181,7 +181,7 @@ export class IagentRemoteSupervisor {
     this.options = options;
     const testServer = options.testServer ? new URL(options.testServer) : undefined;
     if (testServer && !/^http:\/\/127\.0\.0\.1:\d+$/.test(testServer.origin)) {
-      throw new Error("Invalid iAgent bridge test origin");
+      throw new Error("Invalid Raymond bridge test origin");
     }
     this.server = testServer?.origin ?? IAGENT_ORIGIN;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -204,7 +204,7 @@ export class IagentRemoteSupervisor {
     if (this.running || this.quitting) return;
     this.running = true;
     void this.options.account.session().then((session) => this.observeAccount(session)).catch(() => {
-      this.options.warn("Could not load iAgent remote account");
+      this.options.warn("Could not load Raymond remote account");
     }).finally(() => this.retryCleanup());
     this.interval = setInterval(() => this.retryCleanup(), CLEANUP_INTERVAL).unref();
   }
@@ -212,11 +212,11 @@ export class IagentRemoteSupervisor {
   observeAccount(session: IagentSession | undefined) {
     if (!this.running || this.quitting) return;
     if (session && (session.expired || session.expiresAt <= Date.now())) {
-      if (this.account === session) void this.invalidateAccount(session).catch(() => this.options.warn("iAgent remote account cutoff failed"));
+      if (this.account === session) void this.invalidateAccount(session).catch(() => this.options.warn("Raymond remote account cutoff failed"));
       return;
     }
     if (this.account === session) return;
-    if (this.account) void this.invalidateAccount(this.account).catch(() => this.options.warn("iAgent remote account cutoff failed"));
+    if (this.account) void this.invalidateAccount(this.account).catch(() => this.options.warn("Raymond remote account cutoff failed"));
     this.account = session;
     this.state = "disabled";
     this.peers = undefined;
@@ -286,7 +286,7 @@ export class IagentRemoteSupervisor {
   retry(session: IagentSession) {
     this.assertAccount(session);
     if (this.options.store.read(session.user.id).enabled) {
-      void this.cutoff().catch(() => this.options.warn("Could not stop the previous iAgent bridge"));
+      void this.cutoff().catch(() => this.options.warn("Could not stop the previous Raymond bridge"));
       this.launch(session);
     } else this.retryCleanup();
     return this.status(session.user.id);
@@ -328,7 +328,7 @@ export class IagentRemoteSupervisor {
   private assertAccount(session: IagentSession) {
     this.options.account.assertSession(session);
     if (!this.running || this.quitting || session.expiresAt <= Date.now()) {
-      throw new BridgeRpcError("DESKTOP_UNAVAILABLE", "iAgent account or Desktop is unavailable");
+      throw new BridgeRpcError("DESKTOP_UNAVAILABLE", "Raymond account or Desktop is unavailable");
     }
     this.observeAccount(session);
   }
@@ -340,7 +340,7 @@ export class IagentRemoteSupervisor {
   }
 
   private assertAttempt(attempt: Attempt) {
-    if (!this.live(attempt)) throw new BridgeRpcError("STALE", "The iAgent bridge generation has been replaced");
+    if (!this.live(attempt)) throw new BridgeRpcError("STALE", "The Raymond bridge generation has been replaced");
     this.options.account.assertSession(attempt.owner);
   }
 
@@ -360,7 +360,7 @@ export class IagentRemoteSupervisor {
     this.expires = setTimeout(() => {
       if (this.current !== attempt) return;
       if (attempt.owner.expiresAt > Date.now() && !attempt.owner.expired) this.watchExpiry(attempt);
-      else void this.invalidateAccount(attempt.owner).catch(() => this.options.warn("iAgent remote expiry cleanup failed"));
+      else void this.invalidateAccount(attempt.owner).catch(() => this.options.warn("Raymond remote expiry cleanup failed"));
     }, timeout).unref();
   }
 
@@ -378,12 +378,12 @@ export class IagentRemoteSupervisor {
         if (this.current !== attempt) return;
         this.state = "error";
         this.peers = undefined;
-        await this.cutoff().catch(() => this.options.warn("Could not stop the iAgent bridge"));
+        await this.cutoff().catch(() => this.options.warn("Could not stop the Raymond bridge"));
         if (this.account === owner && this.state === "error") this.publish(owner.user.id);
         const reason = safeBridgeErrorReason(error);
-        this.options.warn(reason ? `Could not connect the iAgent remote bridge: ${reason}` : "Could not connect the iAgent remote bridge");
+        this.options.warn(reason ? `Could not connect the Raymond remote bridge: ${reason}` : "Could not connect the Raymond remote bridge");
       }
-    }).catch(() => this.options.warn("Could not update iAgent remote bridge state"));
+    }).catch(() => this.options.warn("Could not update Raymond remote bridge state"));
   }
 
   private retryCleanup() {
@@ -395,12 +395,12 @@ export class IagentRemoteSupervisor {
           if (this.quitting) break;
           if (this.current?.owner.user.id === ownerId) continue;
           try { await this.cleanup(ownerId); }
-          catch { this.options.warn("iAgent remote binding cleanup is pending"); }
+          catch { this.options.warn("Raymond remote binding cleanup is pending"); }
         }
       } finally {
         this.cleanupPending = false;
       }
-    }).catch(() => this.options.warn("Could not read pending iAgent binding cleanup"));
+    }).catch(() => this.options.warn("Could not read pending Raymond binding cleanup"));
   }
 
   private async cleanup(ownerId: number) {
@@ -419,7 +419,7 @@ export class IagentRemoteSupervisor {
     // The control plane reports an absent binding as 403. Only unlink can
     // settle locally on that response, because it discards the old identity.
     if (result.status !== 204 && !(action === "unlink" && result.status === 403)) {
-      throw new Error("iAgent remote binding cleanup did not complete");
+      throw new Error("Raymond remote binding cleanup did not complete");
     }
     const latest = this.options.store.read(ownerId);
     if (latest.binding?.revocationSecret !== binding.revocationSecret ||
@@ -445,11 +445,11 @@ export class IagentRemoteSupervisor {
     this.assertAttempt(attempt);
     if (!configResponse.ok) {
       await configResponse.body?.cancel();
-      throw new Error("iAgent Coding configuration is unavailable");
+      throw new Error("Raymond Coding configuration is unavailable");
     }
     const config = bridgeObject(await configResponse.json());
     this.assertAttempt(attempt);
-    if (config?.piDesktopEnrollmentVersion !== 1) throw new Error("iAgent Desktop enrollment is unavailable");
+    if (config?.piDesktopEnrollmentVersion !== 1) throw new Error("Raymond Desktop enrollment is unavailable");
     const binary = await this.options.locate(signal);
     this.assertAttempt(attempt);
     const dir = this.options.store.bridgeDirectory(ownerId);
@@ -498,7 +498,7 @@ export class IagentRemoteSupervisor {
             if (attempt.ready || line.deviceId !== identity.deviceId || !validVersion(line.bridgeVersion) ||
                 (binary.version !== undefined && line.bridgeVersion !== binary.version) ||
                 !validCapabilities(line.capabilities) || !ipc.authenticated()) {
-              ready.reject(new Error("Invalid iAgent bridge readiness"));
+              ready.reject(new Error("Invalid Raymond bridge readiness"));
               break;
             }
             attempt.ready = true;
@@ -509,7 +509,7 @@ export class IagentRemoteSupervisor {
           case "status":
             if (line.state === "stopped") {
               if (attempt.ready) this.failed(attempt);
-              else ready.reject(new Error("iAgent bridge stopped before becoming ready"));
+              else ready.reject(new Error("Raymond bridge stopped before becoming ready"));
               break;
             }
             if (line.state === "reconnecting" || line.state === "connecting" || line.state === "ready") {
@@ -523,19 +523,19 @@ export class IagentRemoteSupervisor {
             break;
           case "error":
             if (attempt.ready) this.failed(attempt);
-            else ready.reject(new Error("iAgent bridge could not connect"));
+            else ready.reject(new Error("Raymond bridge could not connect"));
             break;
         }
       },
       () => {
         if (attempt.ready) this.failed(attempt);
-        else ready.reject(new Error("iAgent bridge process failed"));
+        else ready.reject(new Error("Raymond bridge process failed"));
       },
     );
     attempt.child = child;
     void child.terminated.then(() => {
       if (attempt.ready) this.failed(attempt);
-      else ready.reject(new Error("iAgent bridge stopped before becoming ready"));
+      else ready.reject(new Error("Raymond bridge stopped before becoming ready"));
     });
     child.send(ipc.bootstrap);
     await until(ready.promise, this.options.protocolTimeoutMs ?? PROTOCOL_TIMEOUT, signal);
@@ -549,7 +549,7 @@ export class IagentRemoteSupervisor {
     const identity = deferred<{ deviceId: string; bridgeVersion: string }>();
     const enrolled = deferred<Record<string, unknown>>();
     const failure = () => {
-      const error = new Error("iAgent bridge enrollment failed");
+      const error = new Error("Raymond bridge enrollment failed");
       identity.reject(error);
       enrolled.reject(error);
     };
@@ -583,13 +583,13 @@ export class IagentRemoteSupervisor {
     );
     this.assertAttempt(attempt);
     if (typeof key?.key !== "string" || !/^iac_[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{32}$/.test(key.key) ||
-        (typeof key.expiresAt !== "string" && typeof key.expiresAt !== "number")) throw new Error("Invalid iAgent device key");
+        (typeof key.expiresAt !== "string" && typeof key.expiresAt !== "number")) throw new Error("Invalid Raymond device key");
     phase = "enrolled";
     child.send({ key: key.key, owner: String(ownerId), server: this.server }, true);
     const confirmed = await until(enrolled.promise, timeout, signal);
     this.assertAttempt(attempt);
     if (confirmed.owner !== ownerId || confirmed.deviceId !== device.deviceId || confirmed.bridgeVersion !== device.bridgeVersion) {
-      throw new Error("iAgent enrollment identity changed");
+      throw new Error("Raymond enrollment identity changed");
     }
     await until(child.terminated, timeout, signal);
     this.assertAttempt(attempt);
@@ -621,7 +621,7 @@ export class IagentRemoteSupervisor {
     if (this.current !== attempt) return;
     this.state = "error";
     this.peers = undefined;
-    void this.cutoff().catch(() => this.options.warn("Could not stop the iAgent bridge"));
+    void this.cutoff().catch(() => this.options.warn("Could not stop the Raymond bridge"));
     this.publish(attempt.owner.user.id);
   }
 
@@ -648,7 +648,7 @@ export class IagentRemoteSupervisor {
       const child = attempt.child;
       const ipc = attempt.ipc;
       const disposed = attempt.operations?.dispose();
-      void disposed?.catch(() => this.options.warn("Could not cancel queued iAgent remote work"));
+      void disposed?.catch(() => this.options.warn("Could not cancel queued Raymond remote work"));
       if (child) {
         // Keep stdin open until the companion replies to shutdown.
         if (ipc?.authenticated()) void ipc.shutdown().then(() => child.child.stdin.end());

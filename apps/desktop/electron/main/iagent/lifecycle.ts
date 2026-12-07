@@ -57,12 +57,12 @@ export function createElectronBridgeHop(
       if (settled) return;
       if (response.statusCode !== 200 || !(response instanceof Readable)) {
         forgetAbort();
-        rejectPending(new Error(`iAgent bridge release asset unavailable (HTTP ${response.statusCode})`));
+        rejectPending(new Error(`Raymond bridge release asset unavailable (HTTP ${response.statusCode})`));
         req.abort();
         return;
       }
       response.once("close", forgetAbort);
-      response.once("aborted", () => response.destroy(new Error("iAgent bridge download was interrupted")));
+      response.once("aborted", () => response.destroy(new Error("Raymond bridge download was interrupted")));
       settled = true;
       resolve({ stream: response });
     });
@@ -109,7 +109,7 @@ export function installIagentRuntime(options: {
     createRemote: (account) => new IagentRemoteSupervisor({
       account,
       store: createRemoteSettingsStore(userData),
-      deviceName: (hostname().replace(/[\p{Cc}]/gu, "").trim() || "PI-Desktop").slice(0, 80),
+      deviceName: (hostname().replace(/[\p{Cc}]/gu, "").trim() || "Raymond").slice(0, 80),
       directory: join(userData, "remote-iagent", "ipc"),
       onStatus: (ownerId, status) => options.onRemoteChange({ ownerId, status }),
       warn: options.onRemoteError,
@@ -139,7 +139,7 @@ export function installIagentRuntime(options: {
           notifyDesktop(sessionId, approval) {
             options.onRemoteSessionChanged(sessionId, approval);
             if (sessionId !== undefined) return;
-            // The iAgent catalog event also refreshes settings in the renderer.
+            // The Raymond catalog event also refreshes settings in the renderer.
             void iagent.status().then((status) => {
               if (isCurrent()) onChange({ status, catalogChanged: true });
             }).catch(() => onRefreshError("account"));

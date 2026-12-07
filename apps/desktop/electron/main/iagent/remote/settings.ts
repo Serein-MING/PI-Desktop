@@ -31,7 +31,7 @@ function privateDirectory(path: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
   }
-  if (!lstatSync(path).isDirectory()) throw new Error("Invalid iAgent remote data directory");
+  if (!lstatSync(path).isDirectory()) throw new Error("Invalid Raymond remote data directory");
   if (process.platform !== "win32") chmodSync(path, 0o700);
 }
 
@@ -40,7 +40,7 @@ export function createRemoteSettingsStore(userData: string) {
   const root = join(userData, "remote-iagent");
   const accounts = join(root, "accounts");
   const accountDirectory = (ownerId: number) => {
-    if (!Number.isSafeInteger(ownerId) || ownerId <= 0) throw new Error("Invalid iAgent account ID");
+    if (!Number.isSafeInteger(ownerId) || ownerId <= 0) throw new Error("Invalid Raymond account ID");
     return join(accounts, String(ownerId));
   };
   function ensure(ownerId: number) {
@@ -58,18 +58,18 @@ export function createRemoteSettingsStore(userData: string) {
       const path = join(dir, "settings.json");
       try {
         for (const parent of [root, accounts, dir]) {
-          if (!lstatSync(parent).isDirectory()) throw new Error("Invalid iAgent remote data directory");
+          if (!lstatSync(parent).isDirectory()) throw new Error("Invalid Raymond remote data directory");
         }
         const file = lstatSync(path);
-        if (!file.isFile() || file.size > 16 * 1024) throw new Error("Invalid iAgent remote settings file");
+        if (!file.isFile() || file.size > 16 * 1024) throw new Error("Invalid Raymond remote settings file");
         const value = JSON.parse(readFileSync(path, "utf8")) as RemoteSettings;
         const { binding, pendingCleanup } = value;
         if (binding && (
           !DEVICE_ID.test(binding.deviceId) || typeof binding.bridgeVersion !== "string" ||
           !binding.bridgeVersion || !SECRET.test(binding.revocationSecret) || typeof binding.enrolled !== "boolean"
-        )) throw new Error("Invalid iAgent remote binding");
+        )) throw new Error("Invalid Raymond remote binding");
         if (pendingCleanup !== undefined && (!binding || !["suspend", "unlink"].includes(pendingCleanup))) {
-          throw new Error("Invalid iAgent remote cleanup marker");
+          throw new Error("Invalid Raymond remote cleanup marker");
         }
         return {
           enabled: value.enabled === true,

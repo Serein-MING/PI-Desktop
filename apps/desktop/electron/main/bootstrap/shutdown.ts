@@ -168,7 +168,7 @@ export function registerShutdownHandlers({
       try {
         await stopIagentRemote?.();
       } catch {
-        logger.app("lifecycle", "warn", "iAgent remote bridge did not finish shutdown");
+        logger.app("lifecycle", "warn", "Raymond remote bridge did not finish shutdown");
       }
       await liveCallService?.endForLifecycle("app-quit");
       // Close every paired remote host before the local host-core so any

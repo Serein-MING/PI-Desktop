@@ -19,11 +19,11 @@ type KeyPage = { items: Key[]; pages?: number; total?: number; page_size?: numbe
 type Binding = { id?: number; creating?: boolean };
 
 function unavailable() {
-  return new Error("The iAgent workspace key is unavailable. Check its status and quota on iAgent.");
+  return new Error("The Raymond workspace key is unavailable. Check its status and quota on Raymond.");
 }
 
 function unknownCreation() {
-  return new Error("iAgent could not confirm key creation. Check the existing workspace keys on iAgent.");
+  return new Error("Raymond could not confirm key creation. Check the existing workspace keys on Raymond.");
 }
 
 function usable(key: Key, now: number): key is Key & { key: string } {
@@ -73,11 +73,11 @@ export function createIagentWorkspaceKeys(account: IagentAccount, call: IagentHo
         let pages = 1;
         for (let page = 1; page <= pages; page++) {
           const result = await account.authenticated<KeyPage>(session, `/api/v1/keys?page=${page}&page_size=100&group_id=${group.id}`);
-          if (!Array.isArray(result?.items)) throw new Error("Invalid iAgent workspace key list");
+          if (!Array.isArray(result?.items)) throw new Error("Invalid Raymond workspace key list");
           const pageSize = validId(result.page_size) ? result.page_size : 100;
           pages = Math.max(pages, validId(result.pages) ? result.pages : 1, Math.ceil((result.total ?? 0) / pageSize));
           if (!Number.isSafeInteger(pages) || pages > 1000 || !result.items.length && (pages > 1 || (result.total ?? 0) > 0)) {
-            throw new Error("Incomplete iAgent workspace key list");
+            throw new Error("Incomplete Raymond workspace key list");
           }
           if (bindingMissing && result.items.some((key) => key?.id === savedId)) bindingMissing = false;
           matches.push(...result.items.filter(belongs));

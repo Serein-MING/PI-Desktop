@@ -24,7 +24,7 @@ type AuthResponse = {
 export class IagentHttpError extends Error {
   readonly status: number;
   constructor(status: number) {
-    super(`iAgent request failed (HTTP ${status})`);
+    super(`Raymond request failed (HTTP ${status})`);
     this.status = status;
   }
 }
@@ -74,19 +74,19 @@ export class IagentAccount {
   }
 
   assertSession(session: IagentSession) {
-    if (this.stored !== session || session.expired || this.revoking === session) throw new Error("iAgent account changed or expired");
+    if (this.stored !== session || session.expired || this.revoking === session) throw new Error("Raymond account changed or expired");
   }
 
   login(email: unknown, password: unknown) {
     return this.exclusive(async () => {
       const session = await this.session();
-      if (session && (!session.expired || this.revoking === session)) throw new Error("Disconnect the active iAgent account first");
+      if (session && (!session.expired || this.revoking === session)) throw new Error("Disconnect the active Raymond account first");
       if (typeof email !== "string" || !email.trim() || email.length > 320 ||
-        typeof password !== "string" || !password || password.length > 4096) throw new Error("Invalid iAgent credentials");
+        typeof password !== "string" || !password || password.length > 4096) throw new Error("Invalid Raymond credentials");
       this.challenge = undefined;
       const result = await this.request<AuthResponse>("/api/v1/auth/login", { body: { email: email.trim(), password } });
       if (result.requires_2fa) {
-        if (!result.temp_token) throw new Error("Invalid iAgent verification challenge");
+        if (!result.temp_token) throw new Error("Invalid Raymond verification challenge");
         const id = randomUUID();
         this.challenge = { id, token: result.temp_token, expiresAt: this.now() + 5 * 60_000 };
         return { requiresTwoFactor: true as const, challengeId: id };
@@ -101,12 +101,12 @@ export class IagentAccount {
     return this.exclusive(async () => {
       const challenge = this.challenge;
       if (!challenge || challenge.id !== challengeId || challenge.expiresAt <= this.now() ||
-        typeof code !== "string" || !/^\d{6}$/.test(code.trim())) throw new Error("Invalid iAgent verification request");
+        typeof code !== "string" || !/^\d{6}$/.test(code.trim())) throw new Error("Invalid Raymond verification request");
       const result = await this.request<AuthResponse>("/api/v1/auth/login/2fa", {
         body: { temp_token: challenge.token, totp_code: code.trim() },
       });
       const session = await this.session();
-      if (session && (!session.expired || this.revoking === session)) throw new Error("Disconnect the active iAgent account first");
+      if (session && (!session.expired || this.revoking === session)) throw new Error("Disconnect the active Raymond account first");
       if (session) await this.onInvalidate?.(session);
       await this.save(this.authResponse(result));
       this.challenge = undefined;
@@ -115,14 +115,14 @@ export class IagentAccount {
 
   async logout() {
     const session = await this.session();
-    if (session && this.revoking === session) throw new Error("iAgent sign-out is in progress");
+    if (session && this.revoking === session) throw new Error("Raymond sign-out is in progress");
     this.revoking = session;
     try {
       // Revoke admission before entering the credential queue. A remote turn
       // waiting for credential refresh can then settle without a lock cycle.
       if (session) await this.onInvalidate?.(session);
       await this.exclusive(async () => {
-        if (this.stored !== session) throw new Error("iAgent account changed during sign-out");
+        if (this.stored !== session) throw new Error("Raymond account changed during sign-out");
         await this.call("secrets.delete", { secretRef: sessionRef });
         this.stored = undefined;
         this.challenge = undefined;
@@ -164,7 +164,7 @@ export class IagentAccount {
     if (!user || !validId(user.id) || typeof user.email !== "string" ||
       original && original.user.id !== user.id ||
       typeof result.access_token !== "string" || !result.access_token ||
-      result.refresh_token != null && typeof result.refresh_token !== "string") throw new Error("Invalid iAgent session response");
+      result.refresh_token != null && typeof result.refresh_token !== "string") throw new Error("Invalid Raymond session response");
     const expiresIn = validId(result.expires_in) ? result.expires_in : 3600;
     return {
       user: { id: user.id, email: user.email },
@@ -188,7 +188,7 @@ export class IagentAccount {
       if (!session.refresh) {
         if (!rejected && session.expiresAt > this.now()) return session.access;
         this.markExpired(session);
-        throw new Error("iAgent session expired");
+        throw new Error("Raymond session expired");
       }
       try {
         const result = await this.request<AuthResponse>("/api/v1/auth/refresh", {
@@ -242,7 +242,7 @@ export class IagentAccount {
     const payload: unknown = await response.json();
     if (options.envelope === false) return payload as T;
     const envelope = payload as { code?: number; data?: T } | null;
-    if (envelope?.code !== 0) throw new Error("iAgent request was rejected");
+    if (envelope?.code !== 0) throw new Error("Raymond request was rejected");
     return envelope.data as T;
   }
 }

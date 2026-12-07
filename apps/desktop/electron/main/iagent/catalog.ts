@@ -225,7 +225,7 @@ export function projectIagentCatalog(
 export function parseIagentGroups(value: unknown): IagentGroup[] {
   if (!Array.isArray(value) || value.some((group) => !group || !validId(group.id) ||
     typeof group.name !== "string" || typeof group.platform !== "string" || typeof group.status !== "string")) {
-    throw new Error("Invalid iAgent group catalog");
+    throw new Error("Invalid Raymond group catalog");
   }
   return value;
 }
@@ -240,7 +240,7 @@ export function parseIagentCatalog(value: unknown): IagentCatalog {
     catalog.sort_rules != null && (!Array.isArray(catalog.sort_rules) || catalog.sort_rules.some((rule) =>
       !rule || typeof rule.pattern !== "string" || rule.keywords != null &&
         (!Array.isArray(rule.keywords) || rule.keywords.some((term) => typeof term !== "string"))))) {
-    throw new Error("Invalid iAgent model catalog");
+    throw new Error("Invalid Raymond model catalog");
   }
   return catalog;
 }

@@ -27,7 +27,7 @@ type Snapshot = {
 };
 
 function modelUnavailable() {
-  return Object.assign(new Error("This iAgent model is no longer available. Select a model from an active group."), {
+  return Object.assign(new Error("This Raymond model is no longer available. Select a model from an active group."), {
     errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
   });
 }
@@ -47,7 +47,7 @@ function findImage(images: readonly IagentImageModel[], choice: unknown): Iagent
 }
 
 function imageUnavailable() {
-  return Object.assign(new Error("This iAgent image model is unavailable. Choose another model in Settings > Models."), {
+  return Object.assign(new Error("This Raymond image model is unavailable. Choose another model in Settings > Models."), {
     errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
   });
 }
@@ -239,7 +239,7 @@ export function createIagentIntegration(options: {
     },
     async remoteAction(action: IagentRemoteAction | undefined) {
       const session = await account.session();
-      if (!remote || !session || !action || action.ownerId !== session.user.id) throw new Error("iAgent account changed");
+      if (!remote || !session || !action || action.ownerId !== session.user.id) throw new Error("Raymond account changed");
       account.assertSession(session);
       switch (action.kind) {
         case "enable":
@@ -251,7 +251,7 @@ export function createIagentIntegration(options: {
         case "retry": return remote.retry(session);
         case "disconnect": return remote.disconnect(session);
       }
-      throw new Error("Invalid iAgent remote action");
+      throw new Error("Invalid Raymond remote action");
     },
     async status() { return publicStatus(await account.session()); },
     async reapplyMetadata() { reproject(await account.session()); },

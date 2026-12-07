@@ -51,7 +51,7 @@ export function remoteTurnAdmissionFor(request: object): IagentRemoteAdmission |
 
 export function assertRemoteTurnAdmission(admission: IagentRemoteAdmission | undefined): void {
   if (admission && !admission.isCurrent()) {
-    throw Object.assign(new Error("The iAgent binding has closed"), { errorCode: "FORBIDDEN" });
+    throw Object.assign(new Error("The Raymond binding has closed"), { errorCode: "FORBIDDEN" });
   }
 }
 

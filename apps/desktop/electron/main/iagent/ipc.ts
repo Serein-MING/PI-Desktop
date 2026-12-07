@@ -13,7 +13,7 @@ export function registerIagentIpc(registrar: IpcRegistrar, iagent: IagentIntegra
     registrar.handleWithEvent(channel, async (event, input: Input) => {
       registrar.assertMainWindowSender(event);
       if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
-          event.senderFrame.url !== event.sender.getURL()) throw new Error("iAgent remote settings require the Main window");
+          event.senderFrame.url !== event.sender.getURL()) throw new Error("Raymond remote settings require the Main window");
       return action(input);
     });
   };

@@ -32,5 +32,5 @@ export async function resolveNativeBridgeTarget(
     if (native === "aarch64" || native === "arm64") return { platform, arch: "arm64" };
     if (native === "x86_64") return { platform, arch: "amd64" };
   }
-  throw new Error("No iAgent bridge is available for this native architecture");
+  throw new Error("No Raymond bridge is available for this native architecture");
 }

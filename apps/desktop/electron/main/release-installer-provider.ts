@@ -12,7 +12,7 @@ import type { ProviderRuntimeOptions } from "electron-updater/out/providers/Prov
 import type { ResolvedUpdateFileInfo } from "electron-updater/out/types";
 
 const { Provider } = electronUpdater;
-export const CNB_RELEASES_PAGE = "https://cnb.cool/ai.iagent.dev/PI-Desktop/-/releases";
+export const CNB_RELEASES_PAGE = "https://raymondkm.top/releases"; // TODO(rebrand): point at your fork releases page
 const DOWNLOAD_BASE = CNB_RELEASES_PAGE + "/download/";
 const ASSET_ORIGIN = "https://asset.cnb.cool";
 const RELEASE_PAGE_MAX_BYTES = 4 * 1024 * 1024;
@@ -166,7 +166,7 @@ function installerChecksum(body: unknown, filename: string): string {
 }
 
 function installerName(version: string, target: InstallerTarget | "universal"): string {
-  return target === "win32" ? `PI-Desktop-Setup-${version}.exe` : `PI-Desktop-${version}-${target}.dmg`;
+  return target === "win32" ? `Raymond-Setup-${version}.exe` : `Raymond-${version}-${target}.dmg`;
 }
 
 function installerUpdate(

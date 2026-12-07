@@ -413,7 +413,7 @@ export function createSessionLaunchRuntime({
         providers[0];
     if (!provider) {
       throw Object.assign(new Error(requestedProviderId && isIagentProvider(requestedProviderId)
-        ? "The iAgent group is unavailable. Select an active model."
+        ? "The Raymond group is unavailable. Select an active model."
         : "No provider configured"), {
         errorCode: ErrorCodes.MODEL_NOT_CONFIGURED,
       });

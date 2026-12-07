@@ -394,7 +394,7 @@ const { iagent, startRemote, managedProviders } = installIagentRuntime({
     });
   },
   onRemoteError: (message) => logger.app("runtime", "warn", message),
-  onRefreshError: (area) => logger.app("provider", "warn", `iAgent ${area} refresh failed`),
+  onRefreshError: (area) => logger.app("provider", "warn", `Raymond ${area} refresh failed`),
 });
 
 const providerCatalogRuntime = createProviderCatalogRuntime({

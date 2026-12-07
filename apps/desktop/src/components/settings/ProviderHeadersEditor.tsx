@@ -18,8 +18,8 @@ type HeaderPreset = {
 
 const HEADER_PRESETS: HeaderPreset[] = [
   { key: "User-Agent", value: `pi-desktop/${APP_VERSION}` },
-  { key: "X-Client-Name", value: "PI-Desktop" },
-  { key: "X-Title", value: "PI-Desktop" },
+  { key: "X-Client-Name", value: "Raymond" },
+  { key: "X-Title", value: "Raymond" },
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {

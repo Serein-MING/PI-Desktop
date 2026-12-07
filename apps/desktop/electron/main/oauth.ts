@@ -958,7 +958,7 @@ export class VendorOAuth {
           this.interactionFor(session),
           {
             getDeviceId: () => installationId,
-            ...(session.vendorId === "openai" ? { agentName: "PI-Desktop" } : {}),
+            ...(session.vendorId === "openai" ? { agentName: "Raymond" } : {}),
           },
         ),
       );

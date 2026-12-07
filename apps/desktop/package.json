@@ -1,16 +1,16 @@
 {
   "name": "@pi-desktop/desktop",
   "version": "0.25.0",
-  "desktopName": "pi-desktop.desktop",
+  "desktopName": "raymond.desktop",
   "private": true,
-  "description": "PI-Desktop Electron application",
-  "homepage": "https://ai.iagent.dev",
+  "description": "Raymond desktop application",
+  "homepage": "https://raymondkm.top",
   "repository": {
     "type": "git",
     "url": "https://github.com/nbb2025/PI-Desktop.git"
   },
   "author": {
-    "name": "iAgent",
+    "name": "Raymond",
     "email": "43722192+nbb2025@users.noreply.github.com"
   },
   "main": "./out/main/index.js",
@@ -87,8 +87,8 @@
     "zustand": "^5.0.15"
   },
   "build": {
-    "appId": "net.aiuo.pi-desktop",
-    "productName": "PI-Desktop",
+    "appId": "top.raymondkm.desktop",
+    "productName": "Raymond",
     "directories": {
       "output": "release"
     },
@@ -165,7 +165,7 @@
       }
     ],
     "mac": {
-      "artifactName": "PI-Desktop-${version}-${arch}-mac.${ext}",
+      "artifactName": "Raymond-${version}-${arch}-mac.${ext}",
       "target": [
         {
           "target": "dmg"
@@ -179,8 +179,8 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSLocalNetworkUsageDescription": "PI-Desktop needs local network access so agents can reach OpenAI-compatible providers, Ollama, and other AI endpoints running on your LAN. / PI-Desktop 需要本地网络访问权限，以便助手请求同一局域网中的 OpenAI 兼容服务、Ollama 等本地 AI 端点。",
-        "NSMicrophoneUsageDescription": "PI-Desktop uses the microphone for Live voice calls and authorized plugin audio access. / PI-Desktop 使用麦克风进行实时语音通话，以及你已授权的插件音频访问。",
+        "NSLocalNetworkUsageDescription": "Raymond needs local network access so agents can reach OpenAI-compatible providers, Ollama, and other AI endpoints running on your LAN. / Raymond 需要本地网络访问权限，以便助手请求同一局域网中的 OpenAI 兼容服务、Ollama 等本地 AI 端点。",
+        "NSMicrophoneUsageDescription": "Raymond uses the microphone for Live voice calls and authorized plugin audio access. / Raymond 使用麦克风进行实时语音通话，以及你已授权的插件音频访问。",
         "NSBonjourServices": [
           "_http._tcp",
           "_https._tcp"
@@ -198,7 +198,7 @@
       ]
     },
     "dmg": {
-      "artifactName": "PI-Desktop-${version}-${arch}.${ext}",
+      "artifactName": "Raymond-${version}-${arch}.${ext}",
       "background": "build/dmg-background.png",
       "icon": "build/icon.icns",
       "window": {
@@ -222,7 +222,7 @@
       "writeUpdateInfo": false
     },
     "win": {
-      "executableName": "PI-Desktop",
+      "executableName": "Raymond",
       "signExts": ["!iagent-bridge-windows-amd64.exe", "!iagent-bridge-windows-arm64.exe", "!iagent-bridge-windows-386.exe"],
       "target": [
         {
@@ -252,17 +252,17 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "PI-Desktop",
-      "artifactName": "PI-Desktop-Setup-${version}.${ext}",
+      "shortcutName": "Raymond",
+      "artifactName": "Raymond-Setup-${version}.${ext}",
       "buildUniversalInstaller": true,
       "differentialPackage": false
     },
     "deb": {
-      "packageName": "pi-desktop",
+      "packageName": "raymond",
       "artifactName": "pi-desktop_${version}_${arch}.${ext}"
     },
     "rpm": {
-      "packageName": "pi-desktop",
+      "packageName": "raymond",
       "artifactName": "pi-desktop-${version}-${arch}.${ext}",
       "fpm": [
         "--rpm-rpmbuild-define",
@@ -270,9 +270,9 @@
       ]
     },
     "linux": {
-      "executableName": "pi-desktop",
+      "executableName": "raymond",
       "syncDesktopName": true,
-      "artifactName": "PI-Desktop-${version}-linux-${arch}.${ext}",
+      "artifactName": "Raymond-${version}-linux-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage"

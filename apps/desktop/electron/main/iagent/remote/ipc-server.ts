@@ -46,7 +46,7 @@ export function bridgeObject(value: unknown): Record<string, unknown> | undefine
 
 export function encodeBridgeFrame(value: unknown) {
   const json = Buffer.from(JSON.stringify(value), "utf8");
-  if (!json.length || json.length > BRIDGE_MAX_FRAME_BYTES) throw new Error("Invalid iAgent bridge frame size");
+  if (!json.length || json.length > BRIDGE_MAX_FRAME_BYTES) throw new Error("Invalid Raymond bridge frame size");
   const frame = Buffer.allocUnsafe(4 + json.length);
   frame.writeUInt32BE(json.length);
   json.copy(frame, 4);
@@ -70,7 +70,7 @@ export function createBridgeFrameReader(receive: (value: unknown) => void) {
         headerBytes += count;
         if (headerBytes < 4) continue;
         const size = header.readUInt32BE();
-        if (!size || size > BRIDGE_MAX_FRAME_BYTES) throw new Error("Invalid iAgent bridge frame length");
+        if (!size || size > BRIDGE_MAX_FRAME_BYTES) throw new Error("Invalid Raymond bridge frame length");
         body = Buffer.allocUnsafe(size);
         bodyBytes = 0;
       }
@@ -93,10 +93,10 @@ async function makeSocketDirectory(preferred: string, platform: NodeJS.Platform,
   const shortEnough = (parent: string) => Buffer.byteLength(join(parent, "pi-XXXXXX", "ipc")) <= limit;
   // /tmp is intentionally short even when the system's TMPDIR is long.
   const parent = shortEnough(preferred) ? preferred : shortDirectory;
-  if (!shortEnough(parent)) throw new Error("No short path is available for iAgent IPC");
+  if (!shortEnough(parent)) throw new Error("No short path is available for Raymond IPC");
   if (parent === preferred) {
     await mkdir(parent, { recursive: true, mode: 0o700 });
-    if (!(await lstat(parent)).isDirectory()) throw new Error("Invalid iAgent IPC directory");
+    if (!(await lstat(parent)).isDirectory()) throw new Error("Invalid Raymond IPC directory");
     await chmod(parent, 0o700);
   }
   const directory = await mkdtemp(join(parent, "pi-"));

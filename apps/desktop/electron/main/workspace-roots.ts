@@ -138,7 +138,7 @@ export function pluginWorkspaceInfo(path: string | null): PluginWorkspaceInfo | 
   return { path, name, ...workspaceRootsFor(path) };
 }
 
-/** The iAgent wire uses opaque project and root IDs, independently of plugin workspace paths. */
+/** The Raymond wire uses opaque project and root IDs, independently of plugin workspace paths. */
 export const remoteProjectId = (groupId: string) => `/pi-desktop/${groupId}`;
 
 export function localProjectGroupForPath(groups: readonly ProjectGroupRecord[], path: string) {
