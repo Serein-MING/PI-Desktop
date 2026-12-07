@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { Readable } from "node:stream";
 import { test } from "node:test";
 import {
   BRIDGE_RELEASES, RELEASE_MANIFEST, bridgeFilename, inspectBridgeBinary,
@@ -17,10 +18,10 @@ import {
 } from "../../../scripts/prepare-iagent-bridge.mjs";
 
 const version = "1.2.3";
-const desktopVersion = "0.25.0-beta.3";
+const desktopVersion = "0.25.0";
 const tag = `v${desktopVersion}`;
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const upstreamUrl = "https://cnb.cool/ai.iagent.dev/iagent-install/-/releases/download/v0.2.4/";
+const upstreamUrl = "https://cnb.cool/ai.iagent.dev/iagent-install/-/releases/download/v0.2.5/";
 
 function executable(platform, arch) {
   const bytes = Buffer.alloc(128);
@@ -60,7 +61,7 @@ function pinnedManifestBytes() {
     const [platform, arch] = name.split("-");
     return { platform, arch, filename: bridgeFilename({ platform, arch }), ...pin };
   });
-  return Buffer.from(JSON.stringify({ version: "0.2.4", tag: "v0.2.4", assets }, null, 2) + "\n");
+  return Buffer.from(JSON.stringify({ version: "0.2.5", tag: "v0.2.5", assets }, null, 2) + "\n");
 }
 
 test("pinned bridge selection matches each macOS and Windows package lane", () => {
@@ -198,6 +199,69 @@ test("development override requires explicit SHA-256; fixed-tag fallback verifie
   }), /left the CNB asset origin/);
 });
 
+test("bridge download follows and caches a release through the request-hop transport", async (t) => {
+  const userData = await temp(t);
+  const target = { platform: "linux", arch: "amd64" };
+  const data = executable(target.platform, target.arch);
+  const binaryName = bridgeFilename(target);
+  const manifestUrl = `${BRIDGE_RELEASES}${tag}/${RELEASE_MANIFEST}`;
+  const binaryUrl = `${BRIDGE_RELEASES}${tag}/${binaryName}`;
+  const assetUrl = "https://asset.cnb.cool/assets/t/release/";
+  const requests = [];
+  const options = {
+    target, userData, resourcesPath: join(userData, "missing"), development: false, desktopVersion,
+    signal: new AbortController().signal, env: {},
+    fetchImpl: async () => assert.fail("requestHop was ignored"),
+    async requestHop(url, signal) {
+      signal.throwIfAborted();
+      requests.push(url.href);
+      if (url.href === manifestUrl || url.href === binaryUrl) return { redirect: assetUrl + basename(url.pathname) };
+      if (url.href === assetUrl + RELEASE_MANIFEST) {
+        return { stream: Readable.from([JSON.stringify(releaseFor(target, data))]) };
+      }
+      assert.equal(url.href, assetUrl + binaryName);
+      return { stream: Readable.from([data]) };
+    },
+  };
+  const located = await locateBridgeBinary(options);
+  assert.equal(located.version, version);
+  assert.deepEqual(await readFile(located.path), data);
+  assert.deepEqual(requests, [manifestUrl, assetUrl + RELEASE_MANIFEST, binaryUrl, assetUrl + binaryName]);
+  assert.deepEqual(await locateBridgeBinary({
+    ...options, requestHop: async () => assert.fail("verified cache was ignored"),
+  }), located);
+});
+
+test("bridge request hops reject unsafe redirects and follow at most five redirects", async (t) => {
+  const userData = await temp(t);
+  const options = {
+    target: { platform: "linux", arch: "amd64" }, userData, resourcesPath: join(userData, "missing"),
+    development: false, desktopVersion, signal: new AbortController().signal, env: {},
+  };
+  for (const redirect of [
+    "https://elsewhere.test/assets/t/file",
+    "https://asset.cnb.cool/assets/t/path%2ffile",
+    "https://asset.cnb.cool/assets/t/path%5Cfile",
+  ]) {
+    const requests = [];
+    await assert.rejects(locateBridgeBinary({
+      ...options,
+      async requestHop(url) {
+        requests.push(url.href);
+        return { redirect };
+      },
+    }), /left the CNB asset origin/);
+    assert.deepEqual(requests, [`${BRIDGE_RELEASES}${tag}/${RELEASE_MANIFEST}`]);
+  }
+
+  let requests = 0;
+  await assert.rejects(locateBridgeBinary({
+    ...options,
+    requestHop: async () => ({ redirect: `https://asset.cnb.cool/assets/t/hop-${++requests}` }),
+  }), /Invalid iAgent bridge download redirect/);
+  assert.equal(requests, 6);
+});
+
 test("macOS helper is staged from the upstream tag and published with its post-sign hash under the desktop tag", { timeout: 5_000 }, async (t) => {
   const root = await temp(t);
   const source = join(root, "input");
@@ -211,7 +275,7 @@ test("macOS helper is staged from the upstream tag and published with its post-s
   const baseBinary = executable("darwin", "arm64");
   await mkdir(source);
   await writeFile(join(source, binaryName), baseBinary);
-  const sourceTag = "v0.2.4";
+  const sourceTag = "v0.2.5";
   const release = { ...releaseFor(target, baseBinary), tag: sourceTag };
   await writeFile(join(source, RELEASE_MANIFEST), JSON.stringify(release));
   const inputs = { source, tag, platform: "darwin", arch: "arm64", staging, companion };

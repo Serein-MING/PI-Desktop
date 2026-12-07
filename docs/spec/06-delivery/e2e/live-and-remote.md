@@ -993,9 +993,13 @@ card and the LAN admin channel is unavailable even with a saved LAN binding.
 
 - Start with a signed-in account and remote access off. Opt in and verify the
   same device and project catalog from an authenticated browser.
-- Send a turn using a configured Desktop model. Verify the Host holds it to an
-  ask ceiling, the browser and Desktop see matching transcript rows, and
-  Desktop-only views project as text.
+- Create a session from Coding and send the first prompt before a transcript
+  exists. Verify the turn starts under the ask ceiling, the browser and Desktop
+  see matching transcript rows, and Desktop-only views project as text.
+- With two saved Desktop model choices, select a different provider and model
+  from Coding while the session is idle. Verify Desktop shows the new choice
+  and the next turn uses it. Check that the catalog carries only model display
+  fields and IDs, and that switching fails for a busy or archived session.
 - With the approval toggle off, the browser can answer its own turn and loses
   access to approvals from Desktop turns. Check that a stale decision cannot
   settle a different turn.

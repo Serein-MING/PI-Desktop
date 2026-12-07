@@ -280,6 +280,12 @@ test("refresh handles revoked, new and republished groups without cross-account 
 test("the image picker persists a catalog choice and validates it again at generation", async () => {
   const mock = fixture();
   const integration = mock.makeIntegration();
+  mock.setGroups([
+    group(4, "GPT Image", "openai", { rate_multiplier: 1.25 }),
+    group(3, "Mixed", "grok", { rate_multiplier: 0 }),
+    group(5, "Wan", "bailian"),
+    group(8, "Offline", "openai", { status: "inactive" }),
+  ]);
   mock.setCatalog({
     models: [
       model(4, "gpt-image-2"), model(4, "gpt-image-1"),
@@ -289,9 +295,16 @@ test("the image picker persists a catalog choice and validates it again at gener
     group_order: [4, 3],
   });
   const login = await integration.login({ email: "desktop@example.test", password: "fake-password" });
-  assert.deepEqual(login.status.imageModels.map(({ groupId, model }) => [groupId, model]), [
-    [4, "gpt-image-2"], [4, "gpt-image-1"], [3, "grok-imagine-image"],
+  assert.deepEqual(login.status.imageModels, [
+    { groupId: 4, group: "GPT Image", model: "gpt-image-2", rate: 1.25 },
+    { groupId: 4, group: "GPT Image", model: "gpt-image-1", rate: 1.25 },
+    { groupId: 3, group: "Mixed", model: "grok-imagine-image" },
   ]);
+  mock.setPrices({ rates: { 4: 1.5 } });
+  mock.advance();
+  await integration.refresh();
+  await settled();
+  assert.equal((await integration.status()).imageModels[0].rate, 1.5);
   await assert.rejects(
     integration.setImageModel({ accountId: 52, choice: { groupId: 4, model: "gpt-image-1" } }),
     /image model is unavailable/,

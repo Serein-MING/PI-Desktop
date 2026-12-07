@@ -1,11 +1,17 @@
 import { createHash, createHmac } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import { IAGENT_REMOTE_PRINCIPAL, IAGENT_REMOTE_SUBJECT_PREFIX, type Principal } from "@pi-desktop/agent-host";
 import {
-  askToolOptionLabel, IPC, trustedExtensionAgentKeyFromProviderId,
-  type AgentEvent, type ProjectGroupRecord, type RacpEventEnvelope, type SessionDetail, type SessionSummary,
+  askToolOptionLabel, bindingSupportsImages, BUILTIN_MODE_IDS, canonicalThinkingLevel, configuredChatModels,
+  iagentThinkingLevel, imageGenerationBindings, IPC, isGlobalPermissionMode, isModeId, isSessionThinkingLevel,
+  nearestSupportedThinkingLevel, normalizeGlobalPermissionMode, parseImageGenerationBinding, sessionThinkingMenuLevels,
+  THINKING_LEVELS, trustedExtensionAgentKeyFromProviderId,
+  type AgentEvent, type AppSettings, type GlobalPermissionMode, type IagentChatPrice, type IagentImageOption,
+  type IagentImageSelection, type IagentStatus, type Mode, type ModeCatalog, type ModelInfo, type ProjectGroupRecord,
+  type ProviderPublic, type RacpEventEnvelope, type SessionDetail, type SessionSummary,
+  type SessionThinkingLevel, type ThinkingLevel,
 } from "@pi-desktop/shared";
 import type { AgentHostBridge } from "../../agent-host-bridge";
 import { sessionWorkspaceIdentity } from "@pi-desktop/host-runtime";
@@ -21,6 +27,9 @@ import { createRemoteUploads, IMAGE_CHUNK_BYTES, readRemoteGeneratedImage } from
 
 const HISTORY_PAGE = 50;
 const MAX_PROMPT_BYTES = 256 * 1024;
+const MAX_DESKTOP_MODELS = 500;
+const MAX_DESKTOP_USER_MODES = 32;
+const MAX_DESKTOP_IMAGE_MODELS = 100;
 const PENDING_WATCHES = 128;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 type Params = Record<string, unknown>;
@@ -28,6 +37,24 @@ type Host = { call<T>(method: string, params?: Record<string, unknown>): Promise
 type Watch = { chat: string; peer: string; subscription: string };
 type WorkspaceAccess = "read" | "write" | "git-read" | "git-write";
 type SessionView = ReturnType<typeof presentSession>;
+type DesktopModelOption = {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  modelName: string;
+  supportsVision?: boolean;
+  supportsReasoning?: boolean;
+  thinkingLevels?: SessionThinkingLevel[];
+  contextWindow?: number;
+  iagentManaged?: boolean;
+  iagentRate?: number;
+  iagentChatPrice?: IagentChatPrice;
+  platform?: string;
+};
+type DesktopModeOption = { id: Mode; name: string; builtin: boolean; description?: string };
+type DesktopPermissionSettings = Pick<AppSettings, "defaultPermissionMode"> & { permissionMode?: GlobalPermissionMode };
+type ImageModelChoice = Pick<IagentImageSelection, "groupId" | "model">;
+const builtinDesktopModes: DesktopModeOption[] = BUILTIN_MODE_IDS.map((id) => ({ id, name: id, builtin: true }));
 
 const messageFor: Record<BridgeErrorCode, string> = {
   INVALID_ARGUMENT: "Invalid bridge operation arguments",
@@ -60,9 +87,13 @@ function bridgeError(error: unknown) {
   return new BridgeRpcError(mapped, messageFor[mapped]);
 }
 
+function isField(value: unknown, max = 256): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value);
+}
+
 function field(params: Params, key: string, max = 256) {
   const value = params[key];
-  if (typeof value !== "string" || !value || value.length > max || /\p{Cc}/u.test(value)) fail("INVALID_ARGUMENT");
+  if (!isField(value, max)) fail("INVALID_ARGUMENT");
   return value;
 }
 
@@ -81,6 +112,45 @@ function safeLabel(value: unknown, fallback = "") {
   return projectRemoteText(typeof value === "string" ? value : fallback).slice(0, 256);
 }
 
+function isSelectableId(value: unknown): value is string {
+  return isField(value) && safeLabel(value) === value;
+}
+
+function isImageGroupId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function desktopPermissionDefault(settings?: DesktopPermissionSettings): GlobalPermissionMode {
+  return normalizeGlobalPermissionMode(settings?.permissionMode, normalizeGlobalPermissionMode(settings?.defaultPermissionMode));
+}
+
+function projectChatPrice(price?: IagentChatPrice): IagentChatPrice | undefined {
+  if (!price?.tiers?.length) return undefined;
+  return {
+    source: price.source,
+    unit: price.unit,
+    tiers: price.tiers.map((tier) => {
+      const projected: IagentChatPrice["tiers"][number] = {};
+      const label = safeLabel(tier.label).trim();
+      if (label) projected.label = label;
+      for (const key of ["minTokens", "maxTokens", "input", "output", "request"] as const) {
+        const value = tier[key];
+        if (typeof value === "number" && Number.isFinite(value)) projected[key] = value;
+      }
+      if (tier.maxTokens === null) projected.maxTokens = null;
+      return projected;
+    }),
+  };
+}
+
+function thinkingLevelOnModelSwitch(current: SessionThinkingLevel, target: DesktopModelOption): SessionThinkingLevel {
+  const allowed = target.thinkingLevels ?? [];
+  if (allowed.includes(current)) return current;
+  const canonical = allowed.filter((level): level is ThinkingLevel => level !== "omit");
+  if (target.iagentManaged && allowed.includes("omit") && iagentThinkingLevel(current, canonical) === "omit") return "omit";
+  return nearestSupportedThinkingLevel(canonicalThinkingLevel(current), canonical);
+}
+
 function uuidFromDigest(hex: string) {
   const bytes = Buffer.from(hex.slice(0, 32), "hex");
   bytes[6] = (bytes[6] & 0x0f) | 0x50;
@@ -89,12 +159,18 @@ function uuidFromDigest(hex: string) {
   return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
 }
 
-function presentSession(session: SessionSummary, project: string, archived: boolean, turnId?: string) {
+function presentSession(
+  session: SessionSummary, project: string, archived: boolean, defaultPermissionMode: GlobalPermissionMode, turnId?: string,
+) {
   return {
     id: session.id, chat: session.id, project, title: safeLabel(session.title), archived,
     busy: Boolean(turnId), updatedAt: session.updatedAt,
     ...(turnId ? { turnId } : {}),
+    ...(session.providerId ? { providerId: safeLabel(session.providerId) } : {}),
     ...(session.modelId ? { model: safeLabel(session.modelId) } : {}),
+    mode: safeLabel(session.mode).trim() || "agent",
+    thinkingLevel: isSessionThinkingLevel(session.thinkingLevel) ? session.thinkingLevel : "off",
+    permissionMode: normalizeGlobalPermissionMode(session.permissionMode, defaultPermissionMode),
   };
 }
 
@@ -108,6 +184,10 @@ export function createRemoteOperations(deps: {
   host: Host;
   bridge: AgentHostBridge;
   invoke(channel: string, args: readonly unknown[]): Promise<unknown>;
+  iagentImages?: {
+    status(): Promise<IagentStatus>;
+    setImageModel(input: { accountId: number; choice: ImageModelChoice | null }): Promise<IagentImageSelection | null>;
+  };
   activeTurns: ReadonlyMap<string, string>;
   isCurrent(): boolean;
   allowDesktopApprovals(): boolean;
@@ -208,8 +288,143 @@ export function createRemoteOperations(deps: {
 
   const readyTurn = (chat: string) => agent.activeRuntimeTurnId(chat) ?? deps.activeTurns.get(chat);
 
+  async function readDefaultPermissionMode() {
+    const settings = await host.call<DesktopPermissionSettings>("settings.get").catch(() => undefined);
+    return desktopPermissionDefault(settings);
+  }
+
+  async function desktopModels(): Promise<DesktopModelOption[]> {
+    const [{ providers }, settings] = await Promise.all([
+      deps.invoke(IPC.invoke.providersList, []) as Promise<{ providers: ProviderPublic[] }>,
+      host.call<Pick<AppSettings, "imageGenerationModels" | "imageGeneration">>("settings.get"),
+    ]);
+    const imageGeneration = imageGenerationBindings(settings.imageGenerationModels, settings.imageGeneration);
+    const options: DesktopModelOption[] = [];
+    for (const provider of providers) {
+      const providerId = provider.id;
+      if (provider.enabled === false || trustedExtensionAgentKeyFromProviderId(providerId) ||
+          !isSelectableId(providerId) || (!provider.models?.length && !provider.defaultModelId)) continue;
+      const { models } = await deps.invoke(IPC.invoke.providersListModels, [{ providerId, source: "cache" }]).catch(() => {
+        deps.warn("Could not read cached Desktop model metadata");
+        return {};
+      }) as { models?: readonly ModelInfo[] };
+      const providerName = safeLabel(provider.name).trim() || providerId;
+      const iagentManaged = provider.managedBy === "iagent";
+      const { iagentRate } = provider;
+      const platform = safeLabel(provider.vendorKey).trim();
+      for (const { modelId, metadata, binding } of configuredChatModels(provider, models, imageGeneration)) {
+        if (!isSelectableId(modelId)) continue;
+        const modelName = safeLabel(binding?.alias).trim() || modelId;
+        const supportsVision = metadata || typeof binding?.supportsImages === "boolean"
+          ? bindingSupportsImages(binding, metadata) : undefined;
+        const configuredLevels = binding?.thinkingLevels?.length
+          ? THINKING_LEVELS.filter((level) => binding.thinkingLevels.includes(level)) : undefined;
+        let supportsReasoning: boolean;
+        let canonicalLevels: readonly ThinkingLevel[];
+        if (metadata?.catalogSource !== "models.dev") {
+          const unmatched = configuredLevels?.length ? configuredLevels : undefined;
+          supportsReasoning = unmatched ? unmatched.some((level) => level !== "off") : true;
+          canonicalLevels = unmatched ?? THINKING_LEVELS;
+        } else {
+          supportsReasoning = configuredLevels ? configuredLevels.some((level) => level !== "off")
+            : metadata.reasoning === true || metadata.capabilities.includes("reasoning");
+          canonicalLevels = configuredLevels ?? metadata.supportedThinkingLevels ?? provider.supportedThinkingLevels ?? [];
+        }
+        const thinkingLevels: SessionThinkingLevel[] = supportsReasoning
+          ? sessionThinkingMenuLevels(iagentManaged ? canonicalLevels.filter((level) => level !== "off") : canonicalLevels)
+          : ["off"];
+        const contextWindow = metadata?.contextWindow;
+        const iagentChatPrice = projectChatPrice(metadata?.iagentChatPrice);
+        options.push({
+          providerId, providerName, modelId, modelName, supportsReasoning, thinkingLevels,
+          ...(supportsVision === undefined ? {} : { supportsVision }),
+          ...(typeof contextWindow === "number" && Number.isSafeInteger(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
+          ...(iagentManaged ? { iagentManaged } : {}),
+          ...(typeof iagentRate === "number" && Number.isFinite(iagentRate) && iagentRate > 0 ? { iagentRate } : {}),
+          ...(iagentChatPrice ? { iagentChatPrice } : {}),
+          ...(platform ? { platform } : {}),
+        });
+        if (options.length === MAX_DESKTOP_MODELS) return options;
+      }
+    }
+    return options;
+  }
+
+  async function desktopModes(): Promise<DesktopModeOption[]> {
+    const modes = [...builtinDesktopModes];
+    const catalog = await deps.invoke(IPC.invoke.modesCatalog, []).catch(() => undefined) as ModeCatalog | undefined;
+    for (const entry of catalog?.modes ?? []) {
+      const { id } = entry;
+      if (entry.source !== "user" || !entry.available || entry.reserved || !isModeId(id) || !isSelectableId(id) ||
+          modes.some((mode) => mode.id === id)) continue;
+      const description = safeLabel(entry.description).trim();
+      modes.push({ id, name: safeLabel(entry.label).trim() || id, builtin: false, ...(description ? { description } : {}) });
+      if (modes.length === builtinDesktopModes.length + MAX_DESKTOP_USER_MODES) break;
+    }
+    return modes;
+  }
+
+  async function desktopImageModels() {
+    const [settings, status] = await Promise.all([
+      host.call<Pick<AppSettings, "iagentImageGeneration" | "imageGeneration">>("settings.get").catch(() => undefined),
+      deps.iagentImages?.status().catch(() => undefined),
+    ]);
+    const options: IagentImageOption[] = [];
+    for (const { groupId, group, model, rate } of status?.imageModels ?? []) {
+      if (!isImageGroupId(groupId) || !isSelectableId(model) || !model.trim()) continue;
+      options.push({
+        groupId, group: safeLabel(group), model,
+        ...(typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? { rate } : {}),
+      });
+      if (options.length === MAX_DESKTOP_IMAGE_MODELS) break;
+    }
+    const defaultModel = status?.image && { group: safeLabel(status.image.group), model: safeLabel(status.image.model) };
+    const selection = settings?.iagentImageGeneration;
+    const selected = selection?.accountId === deps.ownerId && isImageGroupId(selection.groupId) &&
+      isSelectableId(selection.model) && selection.model.trim()
+      ? options.find(({ groupId, model }) => groupId === selection.groupId && model === selection.model) ??
+        { groupId: selection.groupId, group: "", model: selection.model }
+      : null;
+    const binding = parseImageGenerationBinding(settings?.imageGeneration);
+    const customOverride = binding && { providerId: safeLabel(binding.providerId), modelId: safeLabel(binding.modelId) };
+    if (!options.length && !defaultModel && !selected && !customOverride) return undefined;
+    return { options, selected, ...(defaultModel ? { defaultModel } : {}), ...(customOverride ? { customOverride } : {}) };
+  }
+
+  async function prepareImageModelChoice(value: unknown) {
+    const { iagentImages, ownerId } = deps;
+    if (!iagentImages) fail("UNSUPPORTED");
+    let choice: ImageModelChoice | null = null;
+    if (value !== null) {
+      const { groupId, model } = bridgeObject(value) ?? {};
+      if (!isImageGroupId(groupId) || !isField(model) || !model.trim()) fail("INVALID_ARGUMENT");
+      const { imageModels } = await iagentImages.status();
+      if (!imageModels?.some((entry) => entry.groupId === groupId && entry.model === model)) fail("INVALID_ARGUMENT");
+      choice = { groupId, model };
+    }
+    return {
+      choice,
+      async apply() {
+        assertCurrent();
+        await iagentImages.setImageModel({ accountId: ownerId, choice });
+        try {
+          const settings = await host.call<Pick<AppSettings, "imageGeneration">>("settings.get");
+          assertCurrent();
+          if (parseImageGenerationBinding(settings.imageGeneration)) await host.call("settings.set", { imageGeneration: null });
+        } finally {
+          if (!closed && deps.isCurrent()) {
+            deps.notifyDesktop();
+            catalogChanged();
+          }
+        }
+      },
+    };
+  }
+
   async function sessionViews(params: Params) {
-    const [list, { sessions: records = [] }] = await Promise.all([groups(), host.call<{ sessions?: SessionSummary[] }>("session.list")]);
+    const [list, { sessions: records = [] }, defaultPermissionMode] = await Promise.all([
+      groups(), host.call<{ sessions?: SessionSummary[] }>("session.list"), readDefaultPermissionMode(),
+    ]);
     assertCurrent();
     const metadata = organization.read();
     const requested = params.project === undefined || params.project === "" ? undefined
@@ -223,7 +438,7 @@ export function createRemoteOperations(deps: {
       if ((session.projectPath && !group) || (requested && group?.id !== requested)) continue;
       const archived = metadata.sessionMeta[session.id]?.archived === true;
       if (params.archived !== undefined && params.archived !== archived) continue;
-      views.push(presentSession(session, group ? remoteProjectId(group.id) : "", archived, readyTurn(session.id)));
+      views.push(presentSession(session, group ? remoteProjectId(group.id) : "", archived, defaultPermissionMode, readyTurn(session.id)));
     }
     return views.sort((a, b) => Number(b.busy) - Number(a.busy) || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   }
@@ -461,13 +676,16 @@ export function createRemoteOperations(deps: {
       if (hash !== cached.hash) fail("CONFLICT");
       return cached.value;
     }
-    const prior = await host.call<{ session?: SessionDetail }>("session.get", {
-      id: chat, messageAround: messageId, messageLimit: 1, contentLimit: 1,
-    });
-    assertCurrent();
-    if (prior.session?.messages?.some((row) => row.id === messageId && row.role === "user")) {
-      const turnId = prior.session.messages.find((row) => row.id === messageId)?.turnId ?? readyTurn(chat) ?? messageId;
-      return remember(id, hash, { accepted: true, turn: turnId, turnId, queued: false });
+    if (local.session.messageCount !== 0) {
+      const { session } = await host.call<{ session?: SessionDetail | null }>("session.get", {
+        id: chat, messageAround: messageId, messageLimit: 1, contentLimit: 1,
+      });
+      assertCurrent();
+      const prior = session?.messages?.find((row) => row.id === messageId && row.role === "user");
+      if (prior) {
+        const turnId = prior.turnId ?? readyTurn(chat) ?? messageId;
+        return remember(id, hash, { accepted: true, turn: turnId, turnId, queued: false });
+      }
     }
     const batch = uploads.take(chat, request.peer.peerId, ids);
     subscribe(chat);
@@ -541,14 +759,109 @@ export function createRemoteOperations(deps: {
     }
   }
 
+  async function choose(params: Params) {
+    const { mode, permissionMode, thinkingLevel } = params;
+    const switching = params.providerId !== undefined || params.model !== undefined || params.modelId !== undefined;
+    const configuring = switching || mode !== undefined || permissionMode !== undefined || thinkingLevel !== undefined;
+    const choosingImage = "imageModel" in params;
+    const modelMode = "desktop-config" as const;
+    if (params.modelMode !== modelMode && (params.modelMode !== undefined || (!configuring && !choosingImage))) {
+      fail("UNSUPPORTED", "The Desktop session selects its own model");
+    }
+
+    if (choosingImage && !configuring) {
+      if (params.chat !== undefined) await localSession(field(params, "chat"));
+      const image = await prepareImageModelChoice(params.imageModel);
+      await image.apply();
+      return { modelMode, imageModel: image.choice };
+    }
+
+    const chat = field(params, "chat");
+    const local = await localSession(chat);
+    if (!configuring) {
+      requireConfigured(local);
+      return { modelMode, providerId: local.session.providerId, model: safeLabel(local.session.modelId) };
+    }
+
+    requireWritable(local);
+    requireIdle(chat);
+    const providerId = switching ? field(params, "providerId") : undefined;
+    const modelId = switching ? field(params, params.model === undefined ? "modelId" : "model") : undefined;
+    if (params.model !== undefined && params.modelId !== undefined && params.modelId !== modelId) fail("INVALID_ARGUMENT");
+    if (mode !== undefined && !isField(mode, 128)) fail("INVALID_ARGUMENT");
+    if (permissionMode !== undefined && !isGlobalPermissionMode(permissionMode)) fail("INVALID_ARGUMENT");
+    if (thinkingLevel !== undefined && !isSessionThinkingLevel(thinkingLevel)) fail("INVALID_ARGUMENT");
+
+    const [models, modes, defaultPermissionMode, image] = await Promise.all([
+      switching || thinkingLevel !== undefined ? desktopModels() : [],
+      mode !== undefined ? desktopModes() : [],
+      readDefaultPermissionMode(),
+      choosingImage ? prepareImageModelChoice(params.imageModel) : undefined,
+    ]);
+    if (mode !== undefined && !modes.some(({ id }) => id === mode)) fail("INVALID_ARGUMENT");
+    const current = await localSession(chat);
+    requireWritable(current);
+    requireIdle(chat);
+    const { session } = current;
+    const nextProviderId = providerId ?? session.providerId;
+    const nextModelId = modelId ?? session.modelId;
+    const targetModel = models.find((option) => option.providerId === nextProviderId && option.modelId === nextModelId);
+    if (switching && !targetModel) fail("INVALID_ARGUMENT");
+    if (thinkingLevel !== undefined && targetModel?.thinkingLevels && !targetModel.thinkingLevels.includes(thinkingLevel)) {
+      fail("INVALID_ARGUMENT");
+    }
+
+    const nextMode = mode ?? session.mode;
+    const nextPermissionMode = permissionMode ?? session.permissionMode;
+    const previousThinkingLevel = isSessionThinkingLevel(session.thinkingLevel) ? session.thinkingLevel : "off";
+    const nextThinkingLevel = thinkingLevel ?? (switching && targetModel
+      ? thinkingLevelOnModelSwitch(previousThinkingLevel, targetModel) : session.thinkingLevel);
+    await deps.invoke(IPC.invoke.sessionConfigure, [chat, {
+      mode: nextMode, providerId: nextProviderId, modelId: nextModelId, thinkingLevel: nextThinkingLevel,
+      permissionMode: nextPermissionMode,
+    }]);
+    assertCurrent();
+    try {
+      if (image) await image.apply();
+    } finally {
+      if (!closed && deps.isCurrent()) {
+        deps.notifyDesktop(chat);
+        catalogChanged();
+      }
+    }
+    return {
+      modelMode, providerId: nextProviderId, model: nextModelId ? safeLabel(nextModelId) : undefined,
+      thinkingLevel: nextThinkingLevel, mode: safeLabel(nextMode),
+      permissionMode: normalizeGlobalPermissionMode(nextPermissionMode, defaultPermissionMode),
+    };
+  }
+
   async function dispatch(request: BridgeRequest, params: Params) {
     const { op, peer } = request;
     switch (op) {
-      case "state": return {
-        deviceKind: "pi-desktop", engine: "pi-desktop", bridgeProtocol: 1, bridgeVersion: deps.bridgeVersion,
-        capabilities: BRIDGE_CAPABILITIES, modelMode: "desktop-config",
-        historyIntegrity: 2, historyUpdates: true, chats: (await sessionViews({})).slice(0, 500),
-      };
+      case "state": {
+        const [chats, models, modes, images] = await Promise.all([
+          sessionViews({}),
+          desktopModels().catch(() => {
+            deps.warn("Could not load the Desktop model catalog");
+            return [];
+          }),
+          desktopModes().catch(() => {
+            deps.warn("Could not load the Desktop mode catalog");
+            return builtinDesktopModes;
+          }),
+          desktopImageModels().catch(() => {
+            deps.warn("Could not load the Desktop image model catalog");
+            return undefined;
+          }),
+        ]);
+        return {
+          deviceKind: "pi-desktop", engine: "pi-desktop", bridgeProtocol: 1, bridgeVersion: deps.bridgeVersion,
+          capabilities: BRIDGE_CAPABILITIES, modelMode: "desktop-config",
+          historyIntegrity: 2, historyUpdates: true, chats: chats.slice(0, 500), desktopModels: models, desktopModes: modes,
+          ...(images ? { desktopImageModels: images } : {}),
+        };
+      }
       case "projects": return { projects: (await groups()).map((group) => {
         const meta = organization.read().projectMeta[normalizeProjectKey(group.primaryPath)] ?? {};
         const path = remoteProjectId(group.id);
@@ -570,7 +883,7 @@ export function createRemoteOperations(deps: {
       case "sessions.create": {
         const clientId = params.chat === undefined ? request.id : field(params, "chat");
         const group = params.project === undefined || params.project === "" ? undefined : await requireGroup(field(params, "project"));
-        const defaults = await host.call<{ defaultModelId?: string; defaultProviderId?: string }>("settings.get");
+        const defaults = await host.call<DesktopPermissionSettings & Pick<AppSettings, "defaultModelId" | "defaultProviderId">>("settings.get");
         const id = uuidFromDigest(createHash("sha256").update(JSON.stringify(["pi-iagent-session-v1", deps.ownerId, clientId])).digest("hex"));
         const assertProject = () => {
           assertCurrent();
@@ -587,7 +900,10 @@ export function createRemoteOperations(deps: {
         if (!session) fail("DESKTOP_UNAVAILABLE");
         deps.notifyDesktop(session.id);
         catalogChanged();
-        return presentSession(session, group ? remoteProjectId(group.id) : "", sessionArchived({ session, group, project: "" }));
+        return presentSession(
+          session, group ? remoteProjectId(group.id) : "", sessionArchived({ session, group, project: "" }),
+          desktopPermissionDefault(defaults),
+        );
       }
       case "sessions.rename":
       case "sessions.archive":
@@ -646,12 +962,7 @@ export function createRemoteOperations(deps: {
         watches.set(key, { chat, peer: peer.peerId, subscription });
         return history(local, 0);
       }
-      case "choose": {
-        if (params.modelMode !== "desktop-config") fail("UNSUPPORTED", "The Desktop session selects its own model");
-        const local = await localSession(field(params, "chat"));
-        requireConfigured(local);
-        return { modelMode: "desktop-config", model: safeLabel(local.session.modelId) };
-      }
+      case "choose": return choose(params);
       case "send":
       case "session.queue":
       case "session.steer": return turn(request, params, field(params, "chat"));
@@ -670,13 +981,10 @@ export function createRemoteOperations(deps: {
       case "chat.generatedImage": {
         const chat = field(params, "chat");
         await localSession(chat);
-        const { path } = await host.call<{ path: string }>("session.getScratchPath", { sessionId: chat });
-        const scratchRoot = await realpath(resolve(dataDir, "scratch"));
-        const scratchPath = await realpath(path);
-        if (relative(scratchRoot, scratchPath) !== chat) fail("FORBIDDEN");
+        const { path: scratchPath } = await host.call<{ path: string }>("session.getScratchPath", { sessionId: chat });
         assertCurrent();
         return readRemoteGeneratedImage({
-          projection, scratchPath, chat, mediaId: field(params, "path"), offset: numberField(params, "offset", 0),
+          dataDir, projection, scratchPath, chat, mediaId: field(params, "path"), offset: numberField(params, "offset", 0),
           limit: numberField(params, "limit", IMAGE_CHUNK_BYTES), assertCurrent,
         });
       }
@@ -697,7 +1005,7 @@ export function createRemoteOperations(deps: {
   }
 
   const serialized = new Set([
-    "sessions.rename", "sessions.archive", "sessions.restore", "sessions.delete",
+    "sessions.rename", "sessions.archive", "sessions.restore", "sessions.delete", "choose",
     "send", "session.queue", "session.steer", "chat.stop", "command.decide", "ask_user",
   ]);
   return {
@@ -712,7 +1020,10 @@ export function createRemoteOperations(deps: {
         return result;
       };
       try {
-        return await (serialized.has(request.op) ? serialize(field(params, "chat"), run) : run());
+        if (!serialized.has(request.op)) return await run();
+        const key = request.op === "choose" && params.chat === undefined && "imageModel" in params
+          ? "__desktop__" : field(params, "chat");
+        return await serialize(key, run);
       } catch (error) {
         throw bridgeError(error);
       }

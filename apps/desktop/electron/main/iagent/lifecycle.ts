@@ -1,16 +1,78 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { App } from "electron";
+import { Readable } from "node:stream";
+import { net, session, type App, type ClientRequestConstructorOptions } from "electron";
 import type { IagentRemoteUpdate, IagentUpdate } from "@pi-desktop/shared";
 import type { AgentHostBridge } from "../agent-host-bridge";
 import type { HostProcess } from "../host-process";
 import type { ModelsDevCatalog } from "../models-dev-catalog";
-import { createIagentIntegration } from "./integration";
-import { locateBridgeBinary } from "./remote/binary";
+import { createIagentIntegration, type IagentIntegration } from "./integration";
+import { locateBridgeBinary, type BridgeDownloadHop } from "./remote/binary";
 import { resolveNativeBridgeTarget } from "./remote/native-architecture";
 import { createRemoteOperations } from "./remote/operations";
 import { createRemoteSettingsStore } from "./remote/settings";
 import { IagentRemoteSupervisor } from "./remote/supervisor";
+
+export function createElectronBridgeHop(
+  requestImpl: (options: ClientRequestConstructorOptions) => Electron.ClientRequest = (options) => net.request(options),
+  getSession: () => Electron.Session = () => session.defaultSession,
+): BridgeDownloadHop {
+  return (url, signal) => new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    // net.fetch cancels manual redirects before their location can be validated.
+    const req = requestImpl({
+      session: getSession(),
+      url: url.href,
+      method: "GET",
+      redirect: "manual",
+      credentials: "omit",
+      bypassCustomProtocolHandlers: true,
+      headers: { "Cache-Control": "no-cache" },
+    });
+    let settled = false;
+    const rejectPending = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    const abort = () => {
+      forgetAbort();
+      rejectPending(signal.reason);
+      req.abort();
+    };
+    const forgetAbort = () => signal.removeEventListener("abort", abort);
+    signal.addEventListener("abort", abort, { once: true });
+    req.once("error", (error) => {
+      forgetAbort();
+      rejectPending(error);
+    });
+    req.once("redirect", (_status, _method, redirect) => {
+      if (settled) return;
+      forgetAbort();
+      settled = true;
+      resolve({ redirect });
+      req.abort();
+    });
+    req.once("response", (response) => {
+      if (settled) return;
+      if (response.statusCode !== 200 || !(response instanceof Readable)) {
+        forgetAbort();
+        rejectPending(new Error(`iAgent bridge release asset unavailable (HTTP ${response.statusCode})`));
+        req.abort();
+        return;
+      }
+      response.once("close", forgetAbort);
+      response.once("aborted", () => response.destroy(new Error("iAgent bridge download was interrupted")));
+      settled = true;
+      resolve({ stream: response });
+    });
+    if (signal.aborted) {
+      abort();
+      return;
+    }
+    req.end();
+  });
+}
 
 export function installIagentRuntime(options: {
   app: App;
@@ -34,7 +96,7 @@ export function installIagentRuntime(options: {
     return host;
   };
   const userData = app.getPath("userData");
-  const iagent = createIagentIntegration({
+  const iagent: IagentIntegration = createIagentIntegration({
     call: <T,>(method: string, params?: unknown): Promise<T> => {
       const host = getHost();
       if (!host) throw new Error("host unavailable");
@@ -57,18 +119,31 @@ export function installIagentRuntime(options: {
         return locateBridgeBinary({
           target, userData, signal, resourcesPath: process.resourcesPath,
           desktopVersion: app.getVersion(), development: !app.isPackaged,
+          requestHop: createElectronBridgeHop(),
         });
       },
       createOperations(context) {
         const bridge = options.getBridge();
         if (!bridge || !invoke) throw new Error("Agent Host is unavailable");
         const host = needHost();
+        const isCurrent = () => context.isCurrent() && getHost() === host && host.isAvailable() && options.getBridge() === bridge;
         return createRemoteOperations({
           ...context, dataDir: options.dataDir, host, bridge, invoke,
-          isCurrent: () => context.isCurrent() && getHost() === host && host.isAvailable() && options.getBridge() === bridge,
+          iagentImages: {
+            status: () => iagent.status(),
+            setImageModel: (input) => iagent.setImageModel(input),
+          },
+          isCurrent,
           activeTurns: options.getActiveTurns(),
           onActiveTurns: options.onActiveRemoteTurns,
-          notifyDesktop: options.onRemoteSessionChanged,
+          notifyDesktop(sessionId, approval) {
+            options.onRemoteSessionChanged(sessionId, approval);
+            if (sessionId !== undefined) return;
+            // The iAgent catalog event also refreshes settings in the renderer.
+            void iagent.status().then((status) => {
+              if (isCurrent()) onChange({ status, catalogChanged: true });
+            }).catch(() => onRefreshError("account"));
+          },
           warn: options.onRemoteError,
         });
       },

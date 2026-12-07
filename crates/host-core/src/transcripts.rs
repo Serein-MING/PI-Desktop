@@ -269,8 +269,16 @@ pub fn find_message_position(
         id: String,
     }
     let path = transcript_path(data_dir, session_id)?;
+    if layout.message_offsets.is_empty() {
+        return Ok(None);
+    }
     binary_migration::validate_header(&path)?;
-    let mut reader = BufReader::new(File::open(&path)?);
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("open transcript for message lookup"),
+    };
+    let mut reader = BufReader::new(file);
     let mut raw = Vec::new();
     let mut line = String::new();
     for (position, offset) in layout.message_offsets.iter().enumerate().rev() {
@@ -1797,6 +1805,46 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::tempdir;
+
+    #[test]
+    fn session_message_around_returns_no_match_for_missing_transcript() {
+        use crate::{db::Database, sessions};
+
+        let dir = tempdir().unwrap();
+        let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
+        let session = sessions::create_session(&db, None, None, None, None, None).unwrap();
+        assert_eq!(session.message_count, 0);
+        assert!(!transcript_path(db.data_dir(), &session.id)
+            .unwrap()
+            .exists());
+
+        let result = sessions::get_session_with_snapshot(
+            &db,
+            &session.id,
+            sessions::SessionReadOptions {
+                message_around: Some("non-existent-id".into()),
+                message_limit: Some(1),
+                content_limit: Some(1),
+                ..Default::default()
+            },
+            false,
+            None,
+        );
+        assert!(matches!(result, Ok((None, None))), "{result:?}");
+    }
+
+    #[test]
+    fn indexed_message_lookup_returns_no_match_for_missing_transcript() {
+        let dir = tempdir().unwrap();
+        append_message(dir.path(), "s1", "2026-07-26T00:00:00Z", &record("m1", "x")).unwrap();
+        let layout = refresh_layout(dir.path(), "s1", TranscriptLayout::default()).unwrap();
+        fs::remove_file(transcript_path(dir.path(), "s1").unwrap()).unwrap();
+
+        assert_eq!(
+            find_message_position(dir.path(), "s1", &layout, "m1").unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn append_after_torn_tail_terminates_the_torn_line_first() {

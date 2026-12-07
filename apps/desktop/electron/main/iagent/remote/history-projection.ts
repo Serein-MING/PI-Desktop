@@ -101,8 +101,56 @@ export function projectRemoteText(content: string, streaming = false): string {
 }
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-type MediaRecord = { path: string; mimeType: string; name: string };
+type MediaRecord = { path: string; mimeType: string; name: string; source: "generated" | "attachment" };
+type AttachmentMarker = { name: string; target: string };
 const MAX_MEDIA_REFS = 2_000;
+const MAX_ATTACHMENTS = 20;
+const MAX_ATTACHMENT_NAME = 255;
+const MAX_HISTORY_TEXT = 16_384;
+
+function plainRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null ? value as Record<string, unknown> : undefined;
+}
+
+function parseRecord(text: string) {
+  try { return plainRecord(JSON.parse(text)); } catch { return undefined; }
+}
+
+function extractGeneratedImagesPayload(toolResult: unknown): Record<string, unknown> | undefined {
+  const candidates: Array<Record<string, unknown> | undefined> = [];
+  if (typeof toolResult === "string") {
+    candidates.push(parseRecord(toolResult));
+  } else {
+    const result = plainRecord(toolResult);
+    if (!result) return undefined;
+    const { details, content } = result;
+    candidates.push(plainRecord(details), plainRecord(content));
+    if (Array.isArray(content)) {
+      for (const item of content) {
+        const part = plainRecord(item);
+        if (part?.type === "text" && typeof part.text === "string") candidates.push(parseRecord(part.text));
+      }
+    }
+    candidates.push(result);
+  }
+  return candidates.find((candidate) => candidate?.kind === "generated-images" && Array.isArray(candidate.results));
+}
+
+function appendAttachmentMarkers(text: string, attachments: AttachmentMarker[]) {
+  if (!attachments.length) return text.slice(0, MAX_HISTORY_TEXT);
+  const format = (nameLimit: number) => attachments.map(({ name, target }) => {
+    // A persisted name or a UTF-16 slice can contain an unpaired surrogate.
+    const label = encodeURIComponent(name.slice(0, nameLimit).replace(/[\uD800-\uDFFF]/gu, "\uFFFD"));
+    return `[附件 · ${label}](${target})`;
+  }).join("\n");
+  let markers = format(MAX_ATTACHMENT_NAME);
+  // At most 20 names of 80 UTF-16 units fit even with nine URI characters per unit.
+  if (markers.length > MAX_HISTORY_TEXT) markers = format(80);
+  const body = text.slice(0, Math.max(0, MAX_HISTORY_TEXT - markers.length - 2));
+  return body ? `${body}\n\n${markers}` : markers;
+}
 
 export function createRemoteHistoryProjection(seed: Buffer = randomBytes(32), deviceId = "") {
   const imageId = (chat: string, name: string) =>
@@ -113,19 +161,23 @@ export function createRemoteHistoryProjection(seed: Buffer = randomBytes(32), de
   };
   const generated = new Map<string, { chat: string; image: MediaRecord }>();
 
+  function rememberImage(chat: string, key: string, image: MediaRecord) {
+    const mediaId = imageId(chat, key);
+    generated.set(mediaId, { chat, image });
+    while (generated.size > MAX_MEDIA_REFS) generated.delete(generated.keys().next().value!);
+    return mediaId;
+  }
+
   function projectImages(chat: string, row: UiMessage) {
-    if (row.toolName !== "GenerateImages" || !row.toolResult || typeof row.toolResult !== "object") return [];
-    let result = row.toolResult as Record<string, unknown>;
-    if (result.content && typeof result.content === "object") result = result.content as Record<string, unknown>;
-    if (result.kind !== "generated-images" || !Array.isArray(result.results)) return [];
+    if (row.toolName !== "GenerateImages") return [];
+    const result = extractGeneratedImagesPayload(row.toolResult);
+    if (!Array.isArray(result?.results)) return [];
     return result.results.slice(0, 20).flatMap((value: Partial<MediaRecord> & { status?: string }) => {
       if (!value || value.status !== "succeeded" || typeof value.path !== "string" ||
           typeof value.mimeType !== "string" || !IMAGE_MIMES.has(value.mimeType)) return [];
       const name = basename(value.path.replaceAll("\\", "/"));
       if (!/^generated-[a-z0-9-]+\.(?:png|jpe?g|webp|gif)$/i.test(name)) return [];
-      const mediaId = imageId(chat, name);
-      generated.set(mediaId, { chat, image: { path: value.path, mimeType: value.mimeType, name } });
-      while (generated.size > MAX_MEDIA_REFS) generated.delete(generated.keys().next().value!);
+      const mediaId = rememberImage(chat, name, { path: value.path, mimeType: value.mimeType, name, source: "generated" });
       return [{ mediaId, name, mimeType: value.mimeType, previewUrl: imagePreview(chat, mediaId) }];
     });
   }
@@ -133,21 +185,35 @@ export function createRemoteHistoryProjection(seed: Buffer = randomBytes(32), de
   function projectMessage(chat: string, row: UiMessage, seq: number) {
     if (row.parentToolCallId || row.modelSystem || !["assistant", "user", "tool"].includes(row.role)) return [];
     const toolName = row.role === "tool" && typeof row.toolName === "string" ? row.toolName : undefined;
-    const images = projectImages(chat, row);
+    const images = toolName ? projectImages(chat, row) : [];
+    const tool = toolName ? projectRemoteText(toolName).slice(0, 256) : undefined;
     const model = row.responseModelId ?? row.modelId;
     const groupId = typeof row.providerId === "string" ? row.providerId.match(/^iagent:[^:]+:(\d+)$/)?.[1] : undefined;
     const durationMs = row.responseDurationMs;
-    const attachments = row.attachments?.filter(({ kind }) => kind !== "session").slice(0, 20).map(({ name, kind, size }) => ({
-      name: projectRemoteText(name.split(/[\\/]/).at(-1) ?? "").slice(0, 255),
-      kind,
-      ...(Number.isSafeInteger(size) ? { size } : {}),
-    }));
+    const markers: AttachmentMarker[] = [];
+    const attachments = row.attachments?.filter(({ kind }) => kind !== "session").slice(0, MAX_ATTACHMENTS).map((attachment) => {
+      const { kind, ref, mimeType, size } = attachment;
+      const name = projectRemoteText(attachment.name.split(/[\\/]/).at(-1) ?? "").slice(0, MAX_ATTACHMENT_NAME) || "file";
+      if (row.role === "user") {
+        let target = `iagent-file-ref:${kind === "image" ? "image" : "file"}`;
+        if (kind === "image" && typeof ref === "string" && ref.trim() && !ref.includes("\0") &&
+            (!mimeType || IMAGE_MIMES.has(mimeType))) {
+          const mediaId = rememberImage(chat, `att:${ref}`, {
+            path: ref, mimeType: mimeType || "image/png", name, source: "attachment",
+          });
+          target = `iagent-media:${mediaId}`;
+        }
+        markers.push({ name, target });
+      }
+      return { name, kind, ...(Number.isSafeInteger(size) ? { size } : {}) };
+    });
     return [{
       seq,
       id: row.id,
       role: row.role,
       text: images.length ? JSON.stringify({ kind: "generated-images", images })
-        : toolName ? projectRemoteText(toolName).slice(0, 256) : projectRemoteText(typeof row.content === "string" ? row.content : "").slice(0, 16_384),
+        : tool ?? appendAttachmentMarkers(projectRemoteText(typeof row.content === "string" ? row.content : ""), markers),
+      ...(tool === undefined ? {} : { tool: tool.slice(0, 128) }),
       ...(model || groupId || durationMs !== undefined ? { source: {
         ...(model ? { model: projectRemoteText(model).slice(0, 256) } : {}),
         ...(groupId ? { groupId } : {}),

@@ -195,7 +195,7 @@ jobs:
           set -euo pipefail
           bridge_artifacts="$RUNNER_TEMP/iagent-bridge-artifacts"
           node scripts/prepare-iagent-bridge.mjs --fetch-pinned "$bridge_artifacts" --arch "${MACOS_ARCH:-}"
-          printf 'PI_DESKTOP_IAGENT_BRIDGE_ARTIFACTS=%s\nPI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG=v0.2.4\n' "$bridge_artifacts" >> "$GITHUB_ENV"
+          printf 'PI_DESKTOP_IAGENT_BRIDGE_ARTIFACTS=%s\nPI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG=v0.2.5\n' "$bridge_artifacts" >> "$GITHUB_ENV"
 
       - name: Package universal Windows installer
         if: matrix.platform == 'windows'

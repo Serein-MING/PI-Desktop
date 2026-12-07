@@ -17,6 +17,7 @@ const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code ===
 export type BridgeAsset = BridgeTarget & { filename: string; size: number; sha256: string };
 export type BridgeManifest = BridgeAsset & { version: string };
 export type BridgeReleaseManifest = { version: string; tag: string; assets: BridgeAsset[] };
+export type BridgeDownloadHop = (url: URL, signal: AbortSignal) => Promise<{ redirect: string } | { stream: Readable }>;
 
 export const bridgeTargetName = (target: BridgeTarget) => `${target.platform}-${target.arch}`;
 export const bridgeFilename = (target: BridgeTarget) =>
@@ -102,29 +103,42 @@ export async function verifyBridgeBinary(path: string, manifest: BridgeManifest)
 }
 
 export function isAllowedBridgeRedirect(url: URL): boolean {
-  return url.origin === "https://asset.cnb.cool" && !url.username && !url.password && !url.hash &&
-    /^\/assets\/t\/[^/]/.test(url.pathname);
+  return url.protocol === "https:" && url.origin === "https://asset.cnb.cool" &&
+    !url.username && !url.password && !url.hash && /^\/assets\/t\/[^/]/.test(url.pathname) &&
+    !/%2f|%5c/i.test(url.pathname);
 }
 
-async function fixedReleaseFetch(fetchImpl: typeof fetch, tag: string, filename: string, signal: AbortSignal) {
+function fetchBridgeHop(fetchImpl: typeof fetch): BridgeDownloadHop {
+  return async (url, signal) => {
+    const response = await fetchImpl(url, { redirect: "manual", cache: "no-store", signal });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get("location");
+      await response.body?.cancel();
+      if (!location) throw new Error("Invalid iAgent bridge download redirect");
+      return { redirect: location };
+    }
+    if (response.status === 200 && response.body) {
+      return { stream: Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>) };
+    }
+    await response.body?.cancel();
+    throw new Error(`iAgent bridge release asset unavailable (HTTP ${response.status})`);
+  };
+}
+
+async function fixedReleaseFetch(requestHop: BridgeDownloadHop, tag: string, filename: string, signal: AbortSignal): Promise<Readable> {
   if (!/^v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/.test(tag) ||
       (filename !== RELEASE_MANIFEST && !/^iagent-bridge-[a-z]+-[a-z0-9]+(?:\.exe)?$/.test(filename))) {
     throw new Error("Invalid fixed-tag iAgent bridge URL");
   }
   let url = new URL(`${BRIDGE_RELEASES}${tag}/${filename}`);
   for (let redirects = 0; redirects <= 5; redirects += 1) {
-    const response = await fetchImpl(url, { redirect: "manual", cache: "no-store", signal });
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get("location");
-      await response.body?.cancel();
-      if (!location || redirects === 5) throw new Error("Invalid iAgent bridge download redirect");
-      url = new URL(location, url);
+    const hop = await requestHop(url, signal);
+    if ("redirect" in hop) {
+      if (!hop.redirect || redirects === 5) throw new Error("Invalid iAgent bridge download redirect");
+      url = new URL(hop.redirect, url);
       if (!isAllowedBridgeRedirect(url)) throw new Error("iAgent bridge download redirect left the CNB asset origin");
-    } else if (response.status === 200 && response.body) {
-      return response.body;
     } else {
-      await response.body?.cancel();
-      throw new Error(`iAgent bridge release asset unavailable (HTTP ${response.status})`);
+      return hop.stream;
     }
   }
   throw new Error("Too many iAgent bridge download redirects");
@@ -149,6 +163,7 @@ export async function locateBridgeBinary(options: {
   signal: AbortSignal;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
+  requestHop?: BridgeDownloadHop;
 }): Promise<{ path: string; version?: string }> {
   const { target, resourcesPath, userData, desktopVersion, development, signal } = options;
   const env = options.env ?? process.env;
@@ -178,7 +193,7 @@ export async function locateBridgeBinary(options: {
   }
 
   const tag = `v${desktopVersion}`;
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const requestHop = options.requestHop ?? fetchBridgeHop(options.fetchImpl ?? globalThis.fetch);
   const root = join(userData, "remote-iagent");
   const cache = join(root, "cache");
   await mkdir(userData, { recursive: true, mode: 0o700 });
@@ -202,10 +217,11 @@ export async function locateBridgeBinary(options: {
   }
 
   const download = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
-  const manifestBody = await fixedReleaseFetch(fetchImpl, tag, RELEASE_MANIFEST, download);
+  const manifestStream = await fixedReleaseFetch(requestHop, tag, RELEASE_MANIFEST, download);
   const chunks: Buffer[] = [];
   let length = 0;
-  for await (const chunk of Readable.fromWeb(manifestBody as import("node:stream/web").ReadableStream<Uint8Array>)) {
+  for await (const raw of manifestStream) {
+    const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
     length += chunk.length;
     if (length > MAX_MANIFEST_BYTES) throw new Error("iAgent bridge release manifest exceeds its size limit");
     chunks.push(chunk);
@@ -215,17 +231,18 @@ export async function locateBridgeBinary(options: {
   const temporary = join(targetDirectory, `${randomUUID()}.tmp`);
   const temporaryManifest = `${temporary}.json`;
   try {
-    const body = await fixedReleaseFetch(fetchImpl, tag, manifest.filename, download);
+    const binaryStream = await fixedReleaseFetch(requestHop, tag, manifest.filename, download);
     let size = 0;
+    const sizeGuardTransform = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        size += chunk.length;
+        if (size > manifest.size) callback(new Error("iAgent bridge download exceeds its declared size"));
+        else callback(null, chunk);
+      },
+    });
     await pipeline(
-      Readable.fromWeb(body as import("node:stream/web").ReadableStream<Uint8Array>),
-      new Transform({
-        transform(chunk: Buffer, _encoding, callback) {
-          size += chunk.length;
-          if (size > manifest.size) callback(new Error("iAgent bridge download exceeds its declared size"));
-          else callback(null, chunk);
-        },
-      }),
+      binaryStream,
+      sizeGuardTransform,
       createWriteStream(temporary, { flags: "wx", mode: 0o700 }),
       { signal: download },
     );

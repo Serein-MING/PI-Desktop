@@ -27,7 +27,7 @@ export type IagentImageSelection = {
   model: string;
 };
 
-export type IagentImageOption = { groupId: number; group: string; model: string };
+export type IagentImageOption = { groupId: number; group: string; model: string; rate?: number };
 
 export type IagentStatus = {
   account?: { id: number; email: string };

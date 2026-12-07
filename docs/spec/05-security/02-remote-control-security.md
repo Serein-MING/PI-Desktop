@@ -10,6 +10,14 @@ The following pairing and Gateway rules describe RACP. The opt-in iAgent Coding
 connection has its own authenticated device binding and local companion
 boundary. See [iAgent cloud remote access](../../adr/iagent-cloud-remote-bridge.md).
 
+The Coding binding publishes up to 500 saved Desktop model choices in
+`state.desktopModels`. Each choice carries a provider ID, provider name, model
+ID, model name and optional vision support. Credentials and connection settings
+stay on Desktop. Disabled providers and trusted extension agents are excluded.
+`choose` validates the requested pair against the catalog before updating an idle,
+writable local session. Sessions and subsequent turns keep using the Desktop
+configuration and the remote permission ceiling.
+
 ## 1. Security goals
 
 Remote control MUST provide:

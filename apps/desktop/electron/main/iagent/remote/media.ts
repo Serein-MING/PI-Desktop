@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { LAN_ATTACHMENT_LIMITS, probeImageDimensions } from "@pi-desktop/shared";
 import { saveLanAttachmentBatch, type LanAttachmentBatch } from "../../lan-webui/attachments";
 import { BridgeRpcError } from "./ipc-server.ts";
@@ -130,10 +130,47 @@ export function createRemoteUploads(dataDir: string, warn: (message: string) => 
   };
 }
 
-export async function readRemoteGeneratedImage(options: {
-  projection: ReturnType<typeof createRemoteHistoryProjection>;
+type MediaLocation = {
+  dataDir?: string;
   scratchPath: string;
   chat: string;
+};
+
+async function resolveSessionScratch({ dataDir, scratchPath, chat }: MediaLocation) {
+  const scratchRoot = dataDir && await realpath(join(dataDir, "scratch"));
+  const scratch = await realpath(scratchPath);
+  if (scratchRoot && relative(scratchRoot, scratch) !== chat) {
+    throw new BridgeRpcError("FORBIDDEN", "This operation is outside the remote binding's authority");
+  }
+  return scratch;
+}
+
+async function resolveAttachmentImage(ref: string, options: MediaLocation) {
+  const forbidden = () => new BridgeRpcError("FORBIDDEN", "Attachment is outside this session");
+  const hash = /^attachments\/([a-f0-9]{64})$/.exec(ref)?.[1];
+  if (hash) {
+    // A stored attachment can belong to a session that has never created scratch.
+    if (!options.dataDir) throw forbidden();
+    const directory = join(await realpath(options.dataDir), "attachments");
+    const root = await realpath(directory);
+    if (root !== directory) throw forbidden();
+    const path = join(root, hash);
+    const inode = await lstat(path);
+    if (!inode.isFile() || dirname(await realpath(path)) !== root) throw forbidden();
+    return { path, inode };
+  }
+
+  const scratch = await resolveSessionScratch(options);
+  const path = await realpath(isAbsolute(ref) ? ref : join(scratch, ref));
+  const within = relative(scratch, path);
+  if (!within || within.startsWith("..") || isAbsolute(within)) throw forbidden();
+  const inode = await lstat(path);
+  if (!inode.isFile() || await realpath(path) !== path) throw forbidden();
+  return { path, inode };
+}
+
+export async function readRemoteGeneratedImage(options: MediaLocation & {
+  projection: ReturnType<typeof createRemoteHistoryProjection>;
   mediaId: string;
   offset: number;
   limit: number;
@@ -145,46 +182,59 @@ export async function readRemoteGeneratedImage(options: {
     throw new BridgeRpcError("INVALID_ARGUMENT", "Invalid image range");
   }
 
-  const scratch = await realpath(options.scratchPath);
   const cached = projection.image(chat, mediaId);
-  let name = cached?.name;
-  if (!name) {
-    // A link can outlive the bridge process. Its authenticated ID can be
-    // recovered from this session's generated files without exposing paths.
-    const entries = await opendir(scratch);
-    for await (const entry of entries) {
-      assertCurrent();
-      if (entry.isFile() && IMAGE_NAME.test(entry.name) && projection.imageId(chat, entry.name) === mediaId) {
-        name = entry.name;
-        break;
+  const attachment = cached?.source === "attachment" ? cached : undefined;
+  let name: string;
+  let path: string;
+  let inode: Stats;
+  if (attachment) {
+    name = attachment.name;
+    ({ path, inode } = await resolveAttachmentImage(attachment.path, options));
+  } else {
+    const scratch = await resolveSessionScratch(options);
+    let generatedName = cached?.name;
+    if (!generatedName) {
+      // A link can outlive the bridge process. Its authenticated ID can be
+      // recovered from this session's generated files without exposing paths.
+      const entries = await opendir(scratch);
+      for await (const entry of entries) {
+        assertCurrent();
+        if (entry.isFile() && IMAGE_NAME.test(entry.name) && projection.imageId(chat, entry.name) === mediaId) {
+          generatedName = entry.name;
+          break;
+        }
       }
     }
+    if (!generatedName || !IMAGE_NAME.test(generatedName)) throw new BridgeRpcError("NOT_FOUND", "Generated image is unavailable");
+    name = generatedName;
+    path = join(scratch, name);
+    inode = await lstat(path);
+    if (!inode.isFile() || dirname(await realpath(path)) !== scratch) {
+      throw new BridgeRpcError("FORBIDDEN", "Generated image is outside this session");
+    }
   }
-  if (!name || !IMAGE_NAME.test(name)) throw new BridgeRpcError("NOT_FOUND", "Generated image is unavailable");
-  const path = join(scratch, name);
-  const inode = await lstat(path);
-  if (!inode.isFile() || dirname(await realpath(path)) !== scratch) {
-    throw new BridgeRpcError("FORBIDDEN", "Generated image is outside this session");
-  }
+
   assertCurrent();
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.ino !== inode.ino || stat.dev !== inode.dev || !stat.size || stat.size > IMAGE_MAX_BYTES) {
-      throw new BridgeRpcError("INVALID_ARGUMENT", "Generated image is unavailable or exceeds 16 MiB");
+      throw new BridgeRpcError("INVALID_ARGUMENT", `${attachment ? "Attachment image" : "Generated image"} is unavailable or exceeds 16 MiB`);
     }
     if (offset > stat.size) throw new BridgeRpcError("INVALID_ARGUMENT", "Invalid image offset");
     const header = Buffer.alloc(Math.min(stat.size, 64 * 1024));
     const head = await file.read(header, 0, header.length, 0);
     const bytes = header.subarray(0, head.bytesRead);
-    if (!probeImageDimensions(bytes)) throw new BridgeRpcError("INVALID_ARGUMENT", "Unsupported generated image");
+    if (!probeImageDimensions(bytes)) {
+      throw new BridgeRpcError("INVALID_ARGUMENT", attachment ? "Unsupported attachment image" : "Unsupported generated image");
+    }
     const mimeType = bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff ? "image/jpeg"
       : bytes[0] === 0x47 ? "image/gif" : "image/webp";
     const chunk = Buffer.alloc(Math.min(limit, stat.size - offset));
     let chunkBytes = 0;
     while (chunkBytes < chunk.length) {
       const read = await file.read(chunk, chunkBytes, chunk.length - chunkBytes, offset + chunkBytes);
-      if (!read.bytesRead) throw new BridgeRpcError("STALE", "Generated image changed during the read");
+      if (!read.bytesRead) throw new BridgeRpcError("STALE", `${attachment ? "Attachment image" : "Generated image"} changed during the read`);
       chunkBytes += read.bytesRead;
     }
     assertCurrent();

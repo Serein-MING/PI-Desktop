@@ -6,7 +6,7 @@ import { IagentAccount, type IagentHostCall, type IagentSession } from "./accoun
 import {
   type IagentCatalog, type IagentGroup, type IagentImageModel, isIagentProvider, parseIagentCatalog, parseIagentGroups, projectIagentCatalog,
 } from "./catalog.ts";
-import { indexIagentPrices, type IagentPrices } from "./pricing.ts";
+import { iagentGroupRate, indexIagentPrices, type IagentPrices } from "./pricing.ts";
 import type { IagentRemoteSupervisor } from "./remote/supervisor.ts";
 import { createIagentWorkspaceKeys } from "./workspace-keys.ts";
 
@@ -92,27 +92,36 @@ export function createIagentIntegration(options: {
     const current = snapshot?.session === session && !session?.expired ? snapshot : undefined;
     const images = current?.projection.images ?? [];
     const image = defaultImage(images);
+    const prices = pricing?.session === session ? pricing?.data : undefined;
     return {
       account: session?.user,
       sync: session?.expired ? "expired" : current?.stale ? "stale" : current?.syncedAt !== undefined ? "ready" : "idle",
       syncedAt: current?.syncedAt,
       groups: current?.projection.providers.map((provider) => ({ id: provider.id, name: provider.name, models: provider.models.length })) ?? [],
       image: image && { group: image.group.name, model: image.model },
-      imageModels: images.filter(canGenerate).map(({ group, model }) => ({
-        groupId: group.id, group: group.name, model,
-      })),
+      imageModels: images.filter(canGenerate).map(({ group, model }) => {
+        const rate = iagentGroupRate(group, prices);
+        return {
+          groupId: group.id, group: group.name, model,
+          ...(typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? { rate } : {}),
+        };
+      }),
     };
   }
 
   function publish(session: IagentSession | undefined, onlyIfChanged = false) {
     remote?.observeAccount(session);
     const projection = snapshot?.session === session && !session?.expired ? snapshot?.projection : undefined;
-    const updated = JSON.stringify(projection?.providers.map(({ id, name, models, apiStyle, iagentRate }) => ({
-      id, name, models, apiStyle, iagentRate, choices: projection.models.get(id),
-    })) ?? []);
+    const status = publicStatus(session);
+    const updated = JSON.stringify({
+      providers: projection?.providers.map(({ id, name, models, apiStyle, iagentRate }) => ({
+        id, name, models, apiStyle, iagentRate, choices: projection.models.get(id),
+      })) ?? [],
+      imageModels: status.imageModels,
+    });
     const catalogChanged = updated !== catalogVersion;
     catalogVersion = updated;
-    if (catalogChanged || !onlyIfChanged) options.onChange?.({ status: publicStatus(session), catalogChanged });
+    if (catalogChanged || !onlyIfChanged) options.onChange?.({ status, catalogChanged });
   }
 
   function project(session: IagentSession, groups: IagentGroup[], catalog: IagentCatalog) {

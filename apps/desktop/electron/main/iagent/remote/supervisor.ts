@@ -50,6 +50,19 @@ type SupervisorOptions = {
   protocolTimeoutMs?: number;
 };
 
+function safeBridgeErrorReason(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : "";
+  const reason = message
+    .replace(/https?:\/\/\S+|iac_\S+|Bearer\s+\S+/gi, "[redacted]")
+    .replace(/(["'])(?:\/|[A-Za-z]:[\\/]|\\\\)[^\r\n]*?\1/g, "[redacted]")
+    .replace(/(?:\/[^\s/]+){2,}|[A-Za-z]:[\\/][^\s]+|\\\\[^\s]+|[A-Za-z0-9_+\/-]{24,}={0,2}/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100)
+    .trimEnd();
+  return reason || undefined;
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -361,13 +374,14 @@ export class IagentRemoteSupervisor {
     void this.queue(async () => {
       try {
         await this.connect(attempt);
-      } catch {
+      } catch (error) {
         if (this.current !== attempt) return;
         this.state = "error";
         this.peers = undefined;
         await this.cutoff().catch(() => this.options.warn("Could not stop the iAgent bridge"));
         if (this.account === owner && this.state === "error") this.publish(owner.user.id);
-        this.options.warn("Could not connect the iAgent remote bridge");
+        const reason = safeBridgeErrorReason(error);
+        this.options.warn(reason ? `Could not connect the iAgent remote bridge: ${reason}` : "Could not connect the iAgent remote bridge");
       }
     }).catch(() => this.options.warn("Could not update iAgent remote bridge state"));
   }

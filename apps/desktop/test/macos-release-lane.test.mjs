@@ -55,7 +55,7 @@ test("all release lanes fetch the pinned bridge and require its packaged and pub
   assert.match(build, new RegExp(`- name: Install dependencies\\n[^\\n]+\\n\\s+${fetchStep}`));
   const fetch = build.slice(build.indexOf(fetchStep), build.indexOf("- name: Package universal Windows installer"));
   assert.match(fetch, /--fetch-pinned "\$bridge_artifacts" --arch "\$\{MACOS_ARCH:-\}"/);
-  assert.match(fetch, /PI_DESKTOP_IAGENT_BRIDGE_ARTIFACTS=%s\\nPI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG=v0\.2\.4/);
+  assert.match(fetch, /PI_DESKTOP_IAGENT_BRIDGE_ARTIFACTS=%s\\nPI_DESKTOP_IAGENT_BRIDGE_SOURCE_TAG=v0\.2\.5/);
   assert.match(fetch, />> "\$GITHUB_ENV"/);
   assert.match(build, /resources\/iagent-bridge\/\$\{bridgeTargetName\(target\)\}/);
   assert.match(build, /Resources\/iagent-bridge\/darwin-\$bridge_arch/);

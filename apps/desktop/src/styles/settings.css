@@ -2057,6 +2057,48 @@
   visibility: visible;
 }
 
+.settings-iagent-image-menu {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100vw - 48px));
+  max-height: min(420px, calc(100vh - 16px));
+  padding: 6px;
+}
+
+.settings-iagent-image-menu .settings-menu-select-option {
+  width: 100%;
+  margin: 0;
+}
+
+.settings-iagent-image-menu .composer-model-search {
+  flex-shrink: 0;
+}
+
+.settings-iagent-image-menu .composer-model-search .field-input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-iagent-image-menu .composer-model-search:focus-within {
+  border-bottom-color: var(--ds-accent);
+}
+
+.settings-iagent-image-menu .composer-model-body[data-rail] {
+  grid-template-columns: minmax(88px, 35%) minmax(0, 1fr);
+  margin-top: 4px;
+}
+
+.settings-iagent-image-menu .composer-model-body[data-rail] :is(.composer-model-rail, .composer-model-list) {
+  height: min(264px, calc(var(--model-pane-rows, 8) * 38px + 4px), calc(100vh - 124px));
+}
+
+.settings-iagent-image-menu .composer-model-rail-count {
+  display: inline;
+}
+
 .settings-language-search,
 .settings-theme-search {
   display: flex;
